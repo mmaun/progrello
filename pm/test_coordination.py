@@ -155,3 +155,79 @@ class Coordination(unittest.TestCase):
                 self.assertTrue(tr.recent_work({},'blue',job,'round',when))
                 self.assertFalse(tr.recent_work({},'blue',job,'other',when))
                 self.assertFalse(tr.recent_work({},'blue',job,'round',when+301))
+
+    def test_scoped_recovery_requires_matching_receipt(self):
+        import terminal_reports as tr
+        b=self.b
+        x=b['execution']
+        ch=x['channel']=dict(id='abc',reference='verified',role='PO',report_session='p',at=cm.pi.now())
+        stamp=datetime.fromisoformat(ch['at']).timestamp()
+        row=dict(uuid='u',message=dict(role='user',content='Please send this to Progrello'))
+        tr.remember(row,ch,stamp)
+        self.assertNotIn('send this',str(ch))
+        po_channel.recover(b,ch,stamp+44)
+        self.assertFalse(x.get('messages'))
+        po_channel.recover(b,ch,stamp+46)
+        po_channel.recover(b,ch,stamp+47)
+        self.assertEqual(len(x['messages']),1)
+        r=next(iter(x['messages'].values()))
+        self.assertIn(ch['last_intent'],po_channel.sync_task(ch,r))
+        msg=dict(team='blue',board='s',kind='update',role='PO',at=stamp,id='a'*24,text='Unrelated')
+        po_channel.receive(b,ch,msg)
+        self.assertIn('pending',ch)
+        msg.update(id='b'*24,text='Ref '+ch['last_intent']+' Please review')
+        self.assertTrue(po_channel.receive(b,ch,msg))
+        self.assertFalse(po_channel.receive(b,ch,msg))
+        self.assertNotIn('pending',ch)
+        tr.remember(row,ch,stamp)
+        self.assertNotIn('pending',ch)
+        self.assertFalse(x.get('reviews'))
+
+    def test_recovery_exhaustion_and_pairing(self):
+        ch=dict(id='abc',role='PO',report_session='p',reference='verified',pending=dict(token='x',at=100,attempts=0))
+        self.b['execution']['channel']=ch
+        self.assertFalse(po_channel.reminder(self.b,{},'PO','other'))
+        for now in (160,300):
+            po_channel.recover(self.b,ch,now)
+            job=self.b['execution']['messages'][ch['pending']['job']]
+            job['answered']=cm.pi.now()
+            with self.assertRaises(ValueError):po_channel.sync_task(dict(ch,id='other'),job)
+        po_channel.recover(self.b,ch,500)
+        self.assertTrue(ch['pending']['failed'])
+        self.assertEqual(ch['pending']['attempts'],2)
+
+    def test_earlier_start_is_scoped(self):
+        from datetime import timedelta
+        b=self.b
+        tomorrow=(datetime.fromisoformat(self.day)+timedelta(days=1)).date().isoformat()
+        b['end']=tomorrow
+        story=b['stories'][0]
+        story.update(status='To do',start=tomorrow,end=tomorrow)
+        self.a['scope']=autonomy.fingerprint(b)
+        body=dict(story='A',member='Dev',question='Is an earlier start feasible?',start=self.day,
+                  action='advance_start',reason='Confirmed')
+        with patch.object(cm,'roster_context',return_value=({'Dev':'Engineer'},[],{})):
+            cm.ask_member(self.state,b,body,self.day)
+            cm.ask_member(self.state,b,body,self.day)
+        key,=b['execution']['consults']
+        body['confirmation']=key
+        with self.assertRaises(ValueError):cm.resolve_date(b,body,self.day)
+        b['execution']['consults'][key]['reply']='Available'
+        cm.resolve_date(b,body,self.day)
+        self.assertEqual((story['start'],story['end']),(self.day,tomorrow))
+        self.assertEqual(self.a['scope'],autonomy.fingerprint(b))
+
+    def test_multiple_direct_requests_do_not_overwrite_or_cross_confirm(self):
+        import terminal_reports as tr
+        ch=dict(id='x',reference='paired',role='PO',at=cm.pi.now())
+        stamp=datetime.fromisoformat(ch['at']).timestamp()
+        for uid in ['a','b']:
+            tr.remember(dict(uuid=uid,message=dict(role='user',content='Just send this to Progrello')),ch,stamp)
+        first=ch['pending']['token']
+        self.assertNotEqual(first,ch['last_intent'])
+        m=dict(team='blue',board='s',kind='update',role='PO',at=stamp,id='b'*24,text='Second',parent=ch['last_intent'])
+        po_channel.receive(self.b,ch,m)
+        self.assertEqual(ch['pending']['token'],first)
+        self.assertFalse(ch['queued_intents'])
+        po_channel.receive(self.b,ch,dict(m,id='a'*24,parent=first,text='First'))
+        self.assertNotIn('pending',ch)

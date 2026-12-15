@@ -580,7 +580,7 @@ class Dispatcher:
                         elif event['kind'] in execution.KINDS:
                             if event['kind'] in execution.autonomy.KINDS:
                                 board_for_job=execution.locate(state,team['id'],event)[0]
-                                if not execution.locate(state,team['id'],event)[1].get('request') and any('reply' not in m and not m.get('decision_for') for m in board_for_job['execution'].get('messages',{}).values()):continue
+                                if not execution.locate(state,team['id'],event)[1].get('request') and any('reply' not in m and not m.get('decision_for') and not m.get('channel_sync') for m in board_for_job['execution'].get('messages',{}).values()):continue
                             payload=execution.payload(state,team['id'],event)
                             current_board=execution.locate(state,team['id'],event)[0]
                             if event['kind']=='auto_plan' and record.get('attempts'):
@@ -696,7 +696,7 @@ class Dispatcher:
                             payload['verified_evidence']=planning_tools.evidence(Path(data),team['id'],board)
                         if event['kind'] in authority.EVENTS and target and target.get('provider','claude')!='claude':
                             if any(authority.policies(authority.load(Path(data)),team['id'],event['id'])):target=None
-                        if (event['kind'] in execution.autonomy.KINDS+handoffs.KINDS+('po_link','peer_review') or (event['kind']=='sprint_chat' and execution.locate(state,team['id'],event)[1].get('check_match'))) and target and target.get('provider','claude')!='claude':
+                        if (event['kind'] in execution.autonomy.KINDS+handoffs.KINDS+('po_link','peer_review') or (event['kind']=='sprint_chat' and (payload.get('channel_sync') or execution.locate(state,team['id'],event)[1].get('check_match')))) and target and target.get('provider','claude')!='claude':
                             target=None
                         if not target or target.get('provider','claude')=='claude':
                             info,problem=verified_route(target,team['id'],assigned)
@@ -719,6 +719,12 @@ class Dispatcher:
                                         problem='Decision pairing changed'
                                 if record_for_job.get('decision_for') and info['reference']!=record_for_job.get('reference'):
                                     problem='PO pairing changed'
+                            if not problem and event['kind'] in execution.KINDS and not event.get('member'):
+                                ch=current_board['execution'].get('channel',{})
+                                if payload.get('channel_sync') and (ch.get('reference')!=info['reference'] or assigned!=ch.get('role')):
+                                    problem='PO pairing changed'
+                                elif ch and payload.get('task') and (not ch.get('report_session') or not ch.get('offline')):
+                                    payload['task']+=po_channel.reminder(current_board,target,assigned,info['reference'])
                             if not problem and event['kind']=='po_link':
                                 ch=execution.locate(state,team['id'],event)[1]
                                 if info['reference']!=ch['reference'] or assigned!=ch['role']:

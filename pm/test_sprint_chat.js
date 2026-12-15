@@ -53,3 +53,7 @@ for(const [fields,label] of [[{accepted:"Checked offline"},"Accepted locally"],[
 const updates=ctx.sprintFeed({stories,execution:{consults:{qa:{question:"Check evidence",member:"QA",review:true,at,reply:"Reviewed",answered:at}},forecasts:{A:{at,planned:day,end:"2026-06-08",evidence:"Engineer estimate"}}}},null);
 assert(updates.some(m=>m.kind==="Schedule"&&m.text.includes("2026-06-08")));
 assert(updates.some(m=>m.who==="QA"&&m.text==="Reviewed"));
+const recovered=ctx.sprintFeed({start:day,end:day,stories,execution:{channel:{recovered:"r"},inbound:{r:{text:"Ref 123456789abc Check the plan",kind:"update",at,received:at}},messages:{sync:{channel_sync:"s",note:"private"}}}});
+assert.equal(recovered.length,1);
+assert.equal(recovered[0].text,"Check the plan");
+assert.match(recovered[0].kind,/Recovered/);

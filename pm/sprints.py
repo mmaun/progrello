@@ -510,11 +510,13 @@ def manager(handler, data, runs, body):
     if any(b.get('phase')=='review' and b['team']==key for b in state['boards']):
         import build
         calendar=build.calendar_schedule({t['id'] for t in portfolio['teams']})
-    if action in ('accept_forecast','keep_commitment'):
+    if action in ('accept_forecast','keep_commitment','confirm_availability','advance_start'):
         import coordination
         board=find(state['boards'],body['board'])
         require(board['team']==key and board['version']==body.get('version') and board.get('execution',{}).get('autonomy'),'Refresh the sprint first.')
-        coordination.resolve_date(board,body,datetime.now(ZoneInfo('Europe/London')).date().isoformat())
+        today=datetime.now(ZoneInfo('Europe/London')).date().isoformat()
+        if action=='confirm_availability':coordination.ask_member(state,board,body,today)
+        else:coordination.resolve_date(board,body,today)
         pi.save_json(data,FILE,state)
         handler.server.next_tick=0
     elif action=='coordination_settings':
@@ -566,6 +568,19 @@ def manager(handler, data, runs, body):
         board=find(state['boards'],body['board'])
         require(board['team']==key and board.get('execution'),'Select the correct team and sprint.')
         po_decisions.respond(data,board,body,portfolio)
+        pi.save_json(data,FILE,state)
+        handler.server.next_tick=0
+    elif action=='recover_handoff':
+        import terminal_reports
+        board=find(state['boards'],body['board'])
+        today=datetime.now(ZoneInfo('Europe/London')).date().isoformat()
+        require(board['team']==key and board['version']==body.get('version') and board['phase']=='started'
+                and board['start']<=today<=board['end'],'Select the current sprint.')
+        target=handler.server.dispatcher.service['agents'][key]['po_terminal']
+        ch=board['execution']['channel']
+        require(ch.get('report_session') and not target.get('paused') and target.get('role','PO')==ch['role'],'Check PO pairing.')
+        terminal_reports.replay(target,board,ch,body['when'])
+        history(board,'Founder','Requested recovery of missed PO message')
         pi.save_json(data,FILE,state)
         handler.server.next_tick=0
     elif action=='sprint_chat':

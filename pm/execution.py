@@ -80,6 +80,9 @@ def jobs(team,state,today):
     for b in state.get('boards',[]):
         if b['team']!=team or b.get('phase')!='started' or today>b['end'] or today<b['start']:continue
         for key,msg in b.get('execution',{}).get('messages',{}).items():
+            if msg.get('channel_sync'):
+                ch=b['execution'].get('channel',{})
+                if ch.get('id')!=msg['channel_sync'] or ch.get('pending',{}).get('job')!=key:continue
             if msg.get('check_match') and not decision_sync.verify_job(b,msg):continue
             if 'reply' not in msg:
                 yield dict(id=b['id'],version=key,at=msg['at'],kind='sprint_chat')
@@ -159,6 +162,9 @@ def payload(state,team,event):
             'state the next action and owner. Raise only indispensable founder decisions. No work authorization, operations, '
             'approval or scope changes. Return JSON with a nonempty string field reply.'+decision_sync.GUIDE)
         coordination.enrich(state,b,chat,'sprint_chat')
+        if r.get('channel_sync'):
+            chat['task']=po_channel.sync_task(b['execution']['channel'],r)+decision_sync.GUIDE
+            chat['channel_sync']=r['channel_sync']
         return chat
     common=dict(team=team,board=b['id'],date=r['date'],end=b['end'],goal=b['plan']['goal'],
                 stories=stories,holds=b.get('holds',[]),ceremony=r['title'],questions=r.get('template'),
@@ -199,7 +205,7 @@ def accept(state,team,event,answer,runs):
     today=datetime.now(LONDON).date().isoformat()
     if event['kind']=='peer_review':
         if 'reply' in r or not coordination.consult_valid(b,r,today):raise ValueError('Expired consultation')
-        r.update(reply=pi.text(answer['reply'],2000),answered=pi.now())
+        r.update(reply=pi.text(answer['reply'],4096),answered=pi.now())
         b['execution'].setdefault('monitor',{})['support_changed']=True
         sprints.history(b,r['member'],'Replied to PO review')
         return

@@ -1,5 +1,5 @@
 """Durable, informational messages initiated by a paired PO. No planning actions."""
-import re
+import re, time, copy
 from datetime import datetime,timezone
 from zoneinfo import ZoneInfo
 import pi_planning as pi
@@ -28,7 +28,7 @@ def connect(b,target,today,automatic=False):
         raise ValueError('This PO channel is already connected or pending.')
     x['channel']=dict(at=pi.now(),id=sprints.uid(),role=role,reference=identity['reference'],issues={})
     if not v.get('po_outbox'):x['channel']['offline']='Waiting for two-way connector update'
-    if prior.get('problem') or prior.get('report_session'):
+    if target.get('uid') is not None or prior.get('problem') or prior.get('report_session'):
         import terminal_reports
         try:terminal_reports.begin(target,b,x['channel'])
         except (OSError,ValueError,KeyError,TypeError):pass
@@ -37,7 +37,7 @@ def connect(b,target,today,automatic=False):
 
 def ensure(b,target,today,monitor):
     ch=b['execution'].get('channel',{})
-    if ch.get('received') or ch.get('offline'):return
+    if ch.get('received') or ch.get('offline') or ch.get('pending'):return
     if ch.get('answered') and not ch.get('problem'):
         ch['problem']='No verified report received'
     if ch and not (ch.get('problem') or 'Retries exhausted' in ch.get('issues',{}).values()):return
@@ -65,6 +65,19 @@ def receive(b,channel,msg):
     import handoffs
     handoffs.review(b,mid)
     channel['received']=mid
+    channel['last_delivery']=messages[mid]['received']
+    queue=channel.get('queued_intents',[])
+    for p in ([channel['pending']] if channel.get('pending') else [])+queue:
+        if msg['at']<p['at']:continue
+        if msg.get('parent')!=p['token'] and not re.match(r'(?i)^ref '+p['token']+r'\b',text):continue
+        if p is channel.get('pending'):
+            channel.pop('pending')
+            if queue:channel['pending']=queue.pop(0)
+        else:queue.remove(p)
+        if p['attempts']:
+            channel['recovered']=mid
+            messages[mid]['recovered']=True
+        break
     channel.pop('problem',None)
     sprints.history(b,'PO','Sent a '+msg['kind'])
     return True
@@ -78,7 +91,7 @@ def collect(data,service,today):
         target=service.get('agents',{}).get(b['team'],{}).get('po_terminal') or {}
         old=ch.get('offline')
         ack=[]
-        before=ch.get('offset')
+        before=copy.deepcopy(ch)
         try:
             if target.get('paused') or target.get('role','PO')!=ch['role'] or not target.get('socket'):
                 raise ValueError('Unpaired PO')
@@ -95,7 +108,9 @@ def collect(data,service,today):
             reports=[]
             if ch.get('report_session'):
                 import terminal_reports
-                reports=terminal_reports.read(target,b,ch)
+                unique=sum(1 for item in state['boards'] if item.get('phase')=='started' and
+                    item['start']<=today<=item['end'] and item.get('execution',{}).get('channel',{}).get('report_session')==ch['report_session'])==1
+                reports=terminal_reports.read(target,b,ch,watch=unique)
             for msg in data_in['messages']+reports:
                 if msg.get('board')!=b['id']:continue
                 try:
@@ -104,11 +119,27 @@ def collect(data,service,today):
                         po_decisions.incoming(data,b,msg['id'])
                     if msg not in reports:ack.append(msg['id'])
                 except (TypeError,KeyError,ValueError,OverflowError):continue
+            if time.time()-ch.get('checked',0)>=60 or old:
+                identity=worker.request(target,dict(operation='identities',team=b['team'])).get(ch['role'],{})
+                ch['checked']=time.time()
+                ch['live']=identity.get('reference')==ch['reference'] and (bool(identity.get('verified')) or identity.get('status')=='Terminal busy')
+            if ch.get('live'):recover(b,ch,time.time())
         except (OSError,ValueError,KeyError,TypeError,AttributeError):
             ch['offline']='Check the paired PO connector'
         import decision_sync
-        if decision_sync.reconcile(b) or ack or before!=ch.get('offset') or old!=ch.get('offline'):
+        if decision_sync.reconcile(b) or ack or before!=ch:
             pi.save_json(data,sprints.FILE,state)
+        if ch.get('report_session') and ch.get('received') and not ch.get('offline') and (before!=ch or ch.get('receipt_error')):
+            import terminal_reports
+            try:
+                path=terminal_reports.receipt_path(target,b,ch)
+                entries=[dict(id=k,at=v['received'],kind=v['kind'],text=v['text'][:100]) for k,v in x.get('inbound',{}).items() if v.get('channel')==ch['id']][-8:]
+                worker.write_receipt(path,dict(channel=ch['id'],received=entries))
+                if ch.pop('receipt_error',None):pi.save_json(data,sprints.FILE,state)
+            except (OSError,ValueError,KeyError,TypeError):
+                if not ch.get('receipt_error'):
+                    ch['receipt_error']=True
+                    pi.save_json(data,sprints.FILE,state)
         if ack:
             try:worker.request(target,dict(req,ack=ack))
             except (OSError,ValueError):pass  # Next read replays only IDs already saved.
@@ -124,3 +155,53 @@ def context(b):
         if route:entry['handoff']={k:route[k] for k in ('recipient','summary','answered','hold','restricted') if k in route}
         result.append(entry)
     return result
+
+
+def reminder(b,target,assigned,reference):
+    ch=b['execution'].get('channel',{})
+    if ch.get('role')!=assigned or ch.get('reference')!=reference:return ''
+    if not ch.get('report_session'):
+        return (' For later direct founder requests use the paired PO outbox as previously instructed if permitted. '
+                'Use status to check the message ID was received before claiming delivery.')
+    import terminal_reports
+    try:path=terminal_reports.receipt_path(target,b,ch)
+    except (OSError,KeyError,ValueError,TypeError):return ''
+    return (' Standing PO instruction for this sprint through '+b['end']+
+            '. Even outside a request, whenever the founder asks to relay something, a decision is made or a material '
+            'blocker changes, display a standalone plain terminal line PROGRELLO-'+ch['id']+
+            ' update <one concise sprint update>. Use question, blocker or decision as appropriate. No shell or open request needed. '
+            'Use exact supplied Decision references for direct decisions. Never infer permission or send commands. '
+            'Check Read on '+str(path)+' for matching text and time before claiming receipt. '
+            'Do not resend if pending. Only the requested JSON goes into the normal reply file.')
+
+
+def recover(b,ch,now):
+    p=ch.get('pending')
+    if p and p.get('failed') and ch.get('queued_intents'):
+        ch['pending']=p=ch['queued_intents'].pop(0)
+    if not p or now-p['at']<45 or p.get('failed'):return
+    messages=b['execution'].setdefault('messages',{})
+    prev=messages.get(p.get('job'),{})
+    if prev and not prev.get('answered') and 'Retries exhausted' not in prev.get('issues',{}).values():
+        if now-p['sent']>900:p['failed']=True
+        return
+    if prev and now-p['sent']<120:return
+    if p['attempts']>=2 or now-p['at']>86400:
+        p['failed']=True
+        return
+    key=sprints.uid()
+    p.update(job=key,sent=now,attempts=p['attempts']+1)
+    stamp=datetime.fromtimestamp(p['at'],timezone.utc).isoformat()
+    messages[key]=dict(at=pi.now(),automatic=True,channel_sync=ch['id'],token=p['token'],
+        note='Check direct founder handoff at '+stamp,issues={})
+    sprints.history(b,'Progrello','Checking delivery with the paired PO')
+
+
+def sync_task(ch,r):
+    if ch.get('id')!=r['channel_sync'] or not ch.get('report_session'):raise ValueError('Channel changed')
+    return ('Recover only the explicit sprint handoff at the time in question from your own direct founder conversation. '
+            'Check the receipt file first. If already reported, display a plain acknowledgement line with the original receipt ID. '
+            'Otherwise display just its safe summary. Use a standalone terminal line PROGRELLO-'+ch['id']+
+            ' update Ref '+r['token']+' followed by that acknowledgement or summary. No shell. '
+            'If unrelated, ambiguous or missing do not post. Never transmit other conversation or authorise work. '
+            'Use decision_updates only with exact direct evidence. Separately return JSON with a short reply string.')

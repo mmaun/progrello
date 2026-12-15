@@ -63,7 +63,32 @@ def instruction(ch):
         'reply JSON {"receipt":"reported"} or {"problem":"reason"} using the normal reply protocol.')
 
 
-def read(target,b,ch):
+def receipt_path(target,b,ch):
+    folder,bot=host(target,b['team'],ch['role'])
+    directory=folder/'receipts'
+    if (bot['session']!=ch['report_session'] or not re.fullmatch('[a-f0-9]{12}',ch['id'])
+            or directory.resolve()!=directory or directory.stat().st_uid!=os.getuid()
+            or directory.stat().st_mode & 0o077):raise ValueError('Private receipt folder required')
+    return directory/('reports-'+ch['id']+'.json')
+
+
+def remember(row,ch,stamp):
+    # Retain only the request time and a deduplication key, never transcript text.
+    text=row['message']['content']
+    if (not isinstance(text,str) or len(text)>500 or '\n' in text or row.get('isMeta')
+            or row.get('isCompactSummary') or row['message']['role']!='user'):return
+    if not re.match(r"(?i)^(?:(?:please|just|can you|could you|ok)\s+)*(?:(?:send|relay|forward|pass|post|tell|inform|notify|update|share)\b.{0,150}\bprogrello\b|(?:i\s+)?(?:approve|decline|reject)(?:d)?\b)",text.strip()):return
+    token=hashlib.sha256((ch['id']+row['uuid']).encode()).hexdigest()[:12]
+    if token in ch.get('seen_intents',[]) or token==ch.get('last_intent') or stamp<datetime.fromisoformat(ch['at']).timestamp():return
+    item=dict(token=token,at=stamp,attempts=0)
+    ch['last_intent']=token
+    ch['seen_intents']=(ch.get('seen_intents',[])+[token])[-128:]
+    if ch.get('pending') and not ch['pending'].get('failed'):
+        ch.setdefault('queued_intents',[]).append(item)
+    else:ch['pending']=item
+
+
+def read(target,b,ch,watch=False):
     p,bot=source(target,b['team'],ch)
     if bot['session']!=ch['report_session']:raise ValueError('Pairing changed')
     marker='PROGRELLO-'+ch['id']+' '
@@ -75,12 +100,15 @@ def read(target,b,ch):
             line=f.readline(4_000_000)
             if not line or not line.endswith(b'\n'):break
             ch['offset']=f.tell()
-            if marker.encode() not in line:continue
+            if marker.encode() not in line and not (watch and b'\"user\"' in line):continue
             try:
                 row=json.loads(line)
-                if (row.get('type')!='assistant' or row.get('isSidechain') or row['sessionId']!=bot['session']
-                        or row.get('cwd')!=bot['cwd'] or row['message']['role']!='assistant'):continue
+                if row.get('isSidechain') or row['sessionId']!=bot['session'] or row.get('cwd')!=bot['cwd']:continue
                 stamp=datetime.fromisoformat(row['timestamp']).timestamp()
+                if watch and row.get('type')=='user':
+                    remember(row,ch,stamp)
+                    continue
+                if row.get('type')!='assistant' or row['message']['role']!='assistant':continue
                 for part in row['message']['content']:
                     if part.get('type')!='text':continue
                     for text in part['text'].splitlines():
@@ -88,6 +116,32 @@ def read(target,b,ch):
                         kind,_,body=text[len(marker):].partition(' ')
                         if kind not in ('update','blocker','question','decision') or not 0<len(body.strip())<=2000:continue
                         mid=hashlib.sha256((ch['id']+row['uuid']+text).encode()).hexdigest()[:24]
-                        data.append(dict(team=b['team'],board=b['id'],role=ch['role'],kind=kind,text=body,at=stamp,id=mid))
+                        parent=hashlib.sha256((ch['id']+str(row.get('parentUuid'))).encode()).hexdigest()[:12]
+                        data.append(dict(team=b['team'],board=b['id'],role=ch['role'],kind=kind,text=body,at=stamp,id=mid,parent=parent))
             except (TypeError,KeyError,ValueError,AttributeError):continue
     return data
+
+
+def replay(target,b,ch,when):
+    """Recover a specific missed direct request without rewinding the normal reader."""
+    import time
+    stamp=datetime.fromisoformat(when).timestamp()
+    if not 0<=time.time()-stamp<=86400 or ch.get('pending'):raise ValueError('Choose a recent missed request.')
+    path,bot=source(target,b['team'],ch)
+    if bot['session']!=ch['report_session']:raise ValueError('Pairing changed')
+    with path.open('rb') as f:
+        f.seek(max(0,ch['offset']-16_000_000))
+        while f.tell()<ch['offset']:
+            raw=f.readline(4_000_000)
+            if not raw:break
+            if b'"user"' not in raw:continue
+            try:
+                row=json.loads(raw)
+                if (row.get('type')!='user' or row.get('isSidechain') or row['sessionId']!=bot['session']
+                        or row.get('cwd')!=bot['cwd']):continue
+                at=datetime.fromisoformat(row['timestamp']).timestamp()
+                if int(at)==int(stamp):
+                    remember(row,ch,at)
+                    if ch.get('pending'):return
+            except (KeyError,ValueError,TypeError,AttributeError):continue
+    raise ValueError('No matching explicit PO handoff.')

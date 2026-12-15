@@ -76,7 +76,7 @@ function sprintFeed(b,brief,standups=[]){
   for(const r of standups)if(date(r.at)>=b.start&&date(r.at)<=b.end&&!items.some(m=>m.text===r.summary&&m.day===date(r.at)))
     add("scrum"+r.at,r.at,"PO",r.summary,"Daily Scrum",lines(named("Blockers",r.blockers),named("Delays",r.delays)),true);
   for(const [id,m] of Object.entries(x.messages||{})){
-    if(m.check_match)continue;
+    if(m.check_match||m.channel_sync)continue;
     if(!m.automatic)add(id+"q",m.at,"You",m.display||m.note);
     add(id+"a",m.answered||m.at,m.reply?"PO":"Progrello",m.reply||m.issues?.PO||"Asking your PO…",m.notice?"Decision update":m.automatic?"Mid-sprint update":"","",
       !!m.reply&&!m.notice&&(m.automatic||/progress|tracking|latest|status|how are we/i.test(m.note)));
@@ -110,6 +110,10 @@ function sprintFeed(b,brief,standups=[]){
       add(id,m.at,"PO",brief.context,"Review",m.text);
       continue;
     }
+    if(m.recovered||x.channel?.recovered===id){
+      add(id,m.at,"PO",m.text.replace(/^Ref [a-f0-9]{12}\s+/i,""),"Recovered · Received "+new Date(m.received).toLocaleTimeString("en-GB",{timeZone:"Europe/London",hour:"2-digit",minute:"2-digit"}));
+      continue;
+    }
     add(id,m.at,"PO",m.text,({update:"Update",decision:"Reported decision",question:"Question",blocker:"Blocker"})[m.kind],"",m.kind==="update"&&!/^to\s*:/i.test(m.text)&&/\b(sprint|progress|on track|behind)\b/i.test(m.text));
     if(h){
       const status=h.hold||(h.answered?"Acknowledged":Object.values(h.issues||{})[0]||"Queued");
@@ -118,8 +122,12 @@ function sprintFeed(b,brief,standups=[]){
     }
   }
   for(const [id,r] of Object.entries(x.consults||{})){
-    add("ask"+id,r.at,"PO",r.question,r.review?"Independent review":"Availability");
+    add("ask"+id,r.at,r.availability?"Progrello":"PO",r.question,r.review?"Independent review":"Availability");
     if(r.reply)add("reply"+id,r.answered,r.member,r.reply,"Team reply");
+  }
+  for(const change of x.schedule_changes||[]){
+    const title=b.stories.find(s=>s.id===change.story)?.title||"Story";
+    add("start"+change.at,change.at,"Progrello",title+" · Start moved from "+change.previous+" to "+change.start,"Schedule",change.reason);
   }
   for(const [id,f] of Object.entries(x.forecasts||{})){
     const title=b.stories.find(s=>s.id===id)?.title||"Story";
@@ -1120,8 +1128,7 @@ function sprintWorkspace(team,requested){
   }
   function executionLine(b,today){
     const x=b.execution,a=x.autonomy,m=x.monitor||{},c=a?.cycles[a.current],ch=x.channel;
-    const connected=ch?.received&&!ch.offline;
-    const ready=connected?"Two-way connected":ch?.offline||ch?.problem||m.connection_issue||(ch?"Connecting PO":"PO updates pending");
+    const ready=poHealth(b),connected=ready==="Two-way connected";
     const issue=Object.values(c?.issues||{})[0];
     const recent=issue==="Recent draft activity";
     const working=c?.phase==="local_work"&&a.enabled&&(issue==="Awaiting reply"||recent)?c.queue[0]?.id:null;
@@ -1202,10 +1209,17 @@ function sprintWorkspace(team,requested){
         ${allowed?btn("Approve new date","accept_forecast"):"Replanning required"}${btn("Keep approved date","keep_commitment",true)}</form></details>`;
     }).join("");
   }
+  function poHealth(b){
+    const ch=b.execution.channel;
+    if(!ch)return b.po_online?"Awaiting confirmation":"Offline";
+    if(ch.offline||ch.receipt_error||ch.pending?.failed||ch.problem||Object.values(ch.issues||{}).includes("Retries exhausted"))return "Communication failure";
+    if(ch.checked&&(!ch.live||Date.now()/1000-ch.checked>150))return "Offline";
+    return ch.checked&&ch.received&&!ch.pending?"Two-way connected":"Awaiting confirmation";
+  }
   function sprintChat(b,feed,today){
-    const online=b.execution.channel?.received&&!b.execution.channel.offline;
+    const label=poHealth(b),online=label==="Two-way connected";
     return `<section class="spbox sp-feedback po-chat">
-      <div class="talk-head"><h2>Ask your PO</h2>${chip(online?"Two-way connected":b.po_online?"PO connected":"Offline",b.po_online?"teal":"amber")}</div>
+      <div class="talk-head"><h2>Ask your PO</h2>${chip(label,online?"teal":"amber")}</div>
       <div class="talk-window"><div class="talk-log" role="log" aria-label="Sprint conversation" tabindex="0" aria-live="polite">${chatStream(feed,today)}</div>
       <button type="button" data-latest hidden>↓ Latest</button></div>
       ${scheduleCards(b,today)}${poDecisionCards(b)}${decisionHistory(b)}
@@ -1226,8 +1240,7 @@ function sprintWorkspace(team,requested){
     const attention=routes.filter(([,r])=>r.restricted||r.hold||(!r.answered&&Object.values(r.issues).includes("Retries exhausted"))).length;
     const candidate=Object.entries(b.execution.inbound||{}).reverse().find(([id,m])=>!b.execution.handoffs?.[id]&&/^(?:(?:founder action needed|your step)\s*:\s*)?(?:to\s*:|(?:please\s+)?(?:paste|post|send|forward)\s+)/i.test(m.text));
     const issue=channel?.offline||channel?.problem||channel?.issues?.PO;
-    const online=channel?.received&&!channel.offline;
-    const label=online?"Two-way connected":issue||(channel?.answered?"Confirming delivery":"Connecting PO…");
+    const label=poHealth(b),online=label==="Two-way connected";
     return `<section class="spbox"><div class="section-title"><h2>Delegated Authority</h2><a href="#/sprints/${encodeURIComponent(b.team)}/${encodeURIComponent(b.id)}/settings/authority">Review sprint limits ↗</a></div><p class="mut">${esc(b.authority_source||"Team policy not confirmed")} · <a href="#/settings/authority/${encodeURIComponent(b.team)}">Team settings ↗</a></p></section><section class="spbox"><h2>PO &amp; handoffs</h2>
       <p>${esc(b.po_peer||"Product owner")} · <a href="#/settings/connections/${encodeURIComponent(b.team)}">Team connections ↗</a></p>
       <div class="po-tools">

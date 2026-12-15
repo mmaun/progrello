@@ -134,3 +134,15 @@ The review saves planning notes and confirmed estimates. It does not approve cha
 In **Your decisions**, select **Discuss** to send a single explanation request to that team’s connected PO. Reopen the thread to read the saved response. Type a follow-up and press Enter to send. Shift+Enter adds a line. Closing the conversation leaves the choice open.
 
 **Approve** accepts the displayed proposal for planning. **Reject** asks for an alternative. Either sends the decision immediately and starts a PO readiness review. Neither starts delivery, grants operational permissions or approves a release. Keep unrelated changes in the separate draft composer.
+
+## Local source for sprint assignments
+
+A verified terminal can be open in a different folder from the application. For connectors running under the planner's desktop account, an operator can supply a fixed source snapshot per team and sprint. From a trusted project Git root, list individual files you have reviewed for secrets and permission to share with the team.
+
+```sh
+python3 -I /path/to/progrello/pm/project_source.py TEAM_ID BOARD_ID src/example.py tests/test_example.py
+```
+
+Use the team and board identifiers from the sprint URL. The command copies selected regular source files from the local HEAD commit into a private, read-only directory under `~/.progrello-sources`. Uncommitted edits are excluded. The snapshot stays local until removed by the operator. File permissions protect against accidental edits. Processes running as the same account share its trust boundary.
+
+Set up the snapshot before starting local work. If execution is already waiting, request a PO recheck. An inspection reviewed as in progress can advance to implementation once on a manual recheck that day. The PO must verify prerequisites again. Only the isolated work folder is available for implementation, and the original checkout stays untouched. Review the returned files and test evidence before authorising any publication.

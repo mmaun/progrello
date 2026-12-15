@@ -60,8 +60,10 @@ def sync(b,today):
     sig=inputs(b,today)
     if previous and previous['signature']==sig and not a.get('refresh'):return False
     key=sprints.uid()
+    recheck=bool(previous and a.get("manual_review"))
+    a.pop("manual_review",None)
     a.update(current=key,refresh=False)
-    a['cycles'][key]=dict(at=pi.now(),date=today,phase='auto_plan',issues={},signature=sig,queue=[],results={})
+    a['cycles'][key]=dict(at=pi.now(),date=today,recheck=recheck,phase='auto_plan',issues={},signature=sig,queue=[],results={})
     return True
 
 
@@ -89,6 +91,18 @@ def record(b,event):
     return c
 
 
+def promotions(a,c,today):
+    # A manual recheck may advance a read-only inspection to local implementation once.
+    if not c.get('recheck') or c.get('request'):return set()
+    results=[(sid,r) for x in a['cycles'].values() if x['date']==today for sid,r in x['results'].items()]
+    return {sid for sid,r in results if r.get('mode')=='inspect' and r.get('status')=='In progress'} - {
+        sid for sid,r in results if r.get('mode')!='inspect'}
+
+
+def attempted(a,c,today):
+    return {sid for x in a['cycles'].values() if x['date']==today for sid in x['results']} - promotions(a,c,today)
+
+
 def payload(b,event,today):
     a=b['execution']['autonomy']
     c=record(b,event)
@@ -113,9 +127,14 @@ def payload(b,event,today):
                 'If local work alone is safe, return id, owner, mode (inspect or implement), ready true, prerequisites with verified evidence, '
                 'and instruction for isolated preparation only. Otherwise return empty assignments and explain what evidence you need. Only ask the founder about business or risk decisions.')
         return dict(data,latest=b['execution'].get('latest'),conversation=execution.conversation(b),po_updates=po_channel.context(b),prior_results=previous[-8:],
-            candidates=[s['id'] for s in scope(b) if candidate(s,today)],
+            candidates=[s['id'] for s in scope(b) if candidate(s,today) and s['id'] not in attempted(a,c,today)],
+            implementation_only=sorted(promotions(a,c,today)),
             task='Coordinate autonomous local delivery of this approved sprint in your existing PO session. Respect all holds, dependencies, dates and previous decisions. '
             'For today select only eligible candidates with verified prerequisites. Use inspect for local read-only investigation and implement for isolated local changes and offline tests. '
+            'Account for each eligible owner. Use project_source when supplied. Prior reporting-only restrictions are not implementation access tests. '
+            'Where safe, assign independent local work now, including reviewable audit documents or offline fixtures. '
+            'Use inspect for evidence if implementation prerequisites are missing. For implementation_only IDs only propose implement if ready. '
+            'Identify any owner unable to start and the precise prerequisite in next. Require file-level evidence, not acknowledgement. '
             'Do not reassign, enlarge scope, approve or clear holds. No push, merge, deployment, live tests or rehearsal. No actions outside Progrello. '
             'Use story names in prose, no internal IDs. Return JSON with summary (one sentence), decision (one short founder question or empty string), next (one sentence for the team), '
             'assignments (ordered list of objects with id, owner, mode, prerequisites as a short evidence string, ready true, instruction as a short actionable string). '
@@ -145,7 +164,7 @@ def accept(b,event,answer,today):
     summary=pi.text(answer['summary'],1800)
     if event['kind']=='auto_plan':
         queue=[]
-        attempted={sid for x in a['cycles'].values() if x['date']==today for sid in x['results']}
+        seen=attempted(a,c,today)
         review=b['execution']['reviews'][c['request']] if c.get('request') else None
         for row in pi.rows(answer['assignments'],1 if review else len(rows)):
             if review and row['id'] not in c['eligible']:raise ValueError('Unrelated story')
@@ -157,10 +176,10 @@ def accept(b,event,answer,today):
             s=rows[row['id']]
             if not candidate(s,today) or row['owner']!=s['owner'] or row.get('ready') is not True or row['mode'] not in ('inspect','implement'):
                 raise ValueError('PO assignment outside eligible scope')
-            if s['id'] in attempted:continue
+            if s['id'] in seen or (s['id'] in promotions(a,c,today) and row['mode']!='implement'):continue
             queue.append(dict(id=s['id'],owner=s['owner'],mode=row['mode'],ready=True,
                 instruction=pi.text(row['instruction'],2000),prerequisites=pi.text(row['prerequisites'],2000)))
-            attempted.add(s['id'])
+            seen.add(s['id'])
         if review:
             reason=str(answer.get('decision') or summary)[:350]
             if queue:
@@ -186,7 +205,7 @@ def accept(b,event,answer,today):
             if outcome!='blocked' and (not evidence.strip() or (item['mode']=='implement' and (not files or not tests.strip()))):
                 outcome='blocked'
                 blocker='Local work evidence missing. PO review needed.'
-            c['results'][s['id']]=dict(owner=s['owner'],summary=summary,evidence=evidence,tests=tests,at=pi.now(),
+            c['results'][s['id']]=dict(mode=item['mode'],owner=s['owner'],summary=summary,evidence=evidence,tests=tests,at=pi.now(),
                 outcome=outcome,files=files,workspace=answer.get('workspace'),blocker=blocker)
             c['phase']='auto_review'
         else:

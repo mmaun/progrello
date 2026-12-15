@@ -514,7 +514,7 @@ def manager(handler, data, runs, body):
         today=datetime.now(ZoneInfo('Europe/London')).date().isoformat()
         if action=='recheck_autonomy':
             require(a and a['enabled'] and a['cycles'][a['current']]['phase']=='waiting','Review already underway.')
-            a['refresh']=True
+            a.update(refresh=True,manual_review=True)
             autonomy.sync(board,today)
         else:
             require(a or action=='enable_autonomy','No active work.')

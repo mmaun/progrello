@@ -718,6 +718,12 @@ class Dispatcher:
                                 features=estimate_worker.request(target,dict(operation='ping',team=team['id']))
                                 if features.get('relay_version',0)<4 or not features.get('local_work'):
                                     problem='Local work connector update required'
+                            if not problem and event['kind'] in execution.autonomy.KINDS:
+                                import project_source
+                                try:
+                                    project_source.attach(payload,team['id'],event['id'],target)
+                                except (ValueError,OSError):
+                                    problem='Check local project source and connector account'
                             policy_hold=False
                             if not problem and event['kind'] in authority.EVENTS:
                                 problem=authority.gate(Path(data),current_board,event,payload,info['reference'])

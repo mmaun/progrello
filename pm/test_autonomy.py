@@ -106,3 +106,45 @@ class Autonomous(unittest.TestCase):
         self.answer(assignments=[])
         self.assertTrue(a.sync(b,d))
         self.assertEqual(a.payload(b,next(a.jobs(b,d)),d)['candidates'],['A'])
+
+    def test_manual_review_advances_inspection_once(self):
+        self.answer(assignments=[dict(self.item,mode='inspect')])
+        self.answer(story='A',outcome='progress',evidence='Read file')
+        self.answer(verdict='progress')
+        state=self.b['execution']['autonomy']
+        for manual,expected in [(False,[]),(True,['A']),(True,[])]:
+            state.update(refresh=True,manual_review=manual)
+            a.sync(self.b,self.d)
+            self.assertEqual(a.payload(self.b,self.current(),self.d)['candidates'],expected)
+            self.plan()
+            if expected:
+                self.answer(story='A',outcome='progress',work_files=['patch'],tests='passed',evidence='Updated')
+                self.answer(verdict='progress')
+            else:self.assertFalse(list(a.jobs(self.b,self.d)))
+
+    def test_private_project(self):
+        import tempfile,os,project_source as p
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp, patch.object(p,'ROOT',Path(tmp)):
+            dest=p.location('blue','x')
+            source=dest/('a'*40)
+            source.mkdir(parents=True)
+            f=source/'example.py'
+            f.write_text('pass')
+            f.chmod(0o400)
+            source.chmod(0o500)
+            dest.chmod(0o500)
+            try:
+                data={}
+                target=dict(uid=os.getuid())
+                p.attach(data,'red','x',target)
+                p.attach(data,'blue','y',target)
+                self.assertFalse(data)
+                with self.assertRaises(ValueError):p.attach(data,'blue','x',dict(uid=-1))
+                p.attach(data,'blue','x',target)
+                self.assertEqual(data['project_source']['files'],['example.py'])
+                f.chmod(0o600)
+                with self.assertRaises(ValueError):p.attach({},'blue','x',target)
+            finally:
+                source.chmod(0o700)
+                dest.chmod(0o700)

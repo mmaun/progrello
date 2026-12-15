@@ -135,6 +135,8 @@ class Delivery(unittest.TestCase):
             def send(args,**kw):
                 self.assertNotIn('--resume',args)
                 self.assertNotIn(job['instruction'],kw['input'])
+                self.assertIn('separate messaging address',kw['input'])
+                self.assertNotIn('expected local session ID starts',kw['input'])
                 root=next(Path(tmp).glob('live-*'))
                 (root/'reply.json').write_text(json.dumps(dict(stories={'one':{}})))
                 return SimpleNamespace(returncode=0,stdout='{"result":"SENT"}')

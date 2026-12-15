@@ -239,9 +239,9 @@ def live_delivery(bot,job,root,timeout=220):
                 ' with story (exact ID), outcome (review, progress, or blocked), summary, evidence, tests, files (list of paths relative to the work folder), '
                 'and blocker (empty string if none). No approvals, no messages back to the sender.')
         instruction=('Use ListAgents to locate exactly one same-machine session named '+json.dumps(name)+
-            '. The connector already checked the directory and session ID. The expected local session ID starts with '+
-            json.dumps(peer['sessionId'][:8])+'. A missing directory in ListAgents is normal. If the visible ID conflicts, stop. '
-            'Use the exact local peer address from ListAgents for that unique name. Use SendMessage once to send it '
+            '. Stop if the exact name is absent or ambiguous. The connector already verified the full local '
+            'session UUID and project. ListAgents shows a separate messaging address in brackets. '
+            'Use that unique local peer address as shown by ListAgents. Use SendMessage once to send it '
             'the following fixed notice verbatim. No other recipients, no remote or cloud sessions, no subagents, no followups. '
             'Do not perform the assignment yourself. Return SENT on success, otherwise UNAVAILABLE. Notice: '+json.dumps(notice))
         marker.touch(exist_ok=False,mode=0o600)

@@ -49,9 +49,9 @@ Select **Teams → Edit team** to change the name, mission or roles. Add and rem
 | Area | What to try |
 | --- | --- |
 | Portfolio | Compare strategic themes, delivery progress and risks. |
-| Backlog and roadmap | Expand an epic into features and stories. |
+| Backlog and roadmap | Save a new initiative or expand an epic into features and stories. |
 | Teams and calendar | Inspect team roles and scheduled ceremonies. |
-| Sprints | Draft a brief. Planning responses require a connected product owner. |
+| Sprints | Select refined backlog stories and explicitly kick off planning. |
 | Settings | Explore prompt templates, agent connections and delegated authority. |
 
 The demo keeps the scheduler and agent dispatch off. It creates fictional records only when `data/portfolio.json` is missing. Running it again preserves the existing portfolio and rebuilds the dashboard. To try a different portfolio, use a **separate copy** and adapt the example in `demo.py` before first launch.

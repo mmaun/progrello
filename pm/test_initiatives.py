@@ -1,0 +1,159 @@
+"""Isolated backlog workflow with a scripted PO and engineer."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import initiatives as i
+import po_monitor
+import sprints as sp
+
+
+def proposal():
+    stories = [dict(title=title,owner='Engineer',story='As a guest, I want a receipt so that I can claim expenses.',
+                    acceptance='Given a booking When I pay Then I see my receipt.',priority='High',
+                    hours=3,dependencies='Payment',enablers='Test data') for title in ['Show receipt','Print receipt']]
+    return dict(summary='Receipts for guests',epics=[dict(title='Better bookings',outcome='Faster claims',
+        success='One click to print',theme=None,features=[dict(title='Receipts',benefit='Proof of payment',
+            acceptance='Guests can print receipts',stories=stories)])])
+
+
+class Workflow(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data=Path(tmp.name)
+        self.team=dict(id='a',name='Hotel',active_epics=[],named=[dict(name='PO',role='Product Owner'),
+            dict(name='Engineer',role='Developer')])
+        self.portfolio=dict(teams=[self.team],epics=[],features=[],stories=[])
+        pool=ThreadPoolExecutor(1)
+        self.addCleanup(pool.shutdown)
+        self.config=dict(po_terminal=dict(role='PO'),engineering=dict(members={'Engineer':dict(socket='fake')}))
+        self.server=SimpleNamespace(scheduler_enabled=True,dispatcher=SimpleNamespace(
+            service=dict(agents={'a':self.config}),pool=pool))
+        fake=patch.object(po_monitor,'ask',side_effect=self.answer)
+        self.ask=fake.start()
+        self.addCleanup(fake.stop)
+        self.ready=True
+        self.item=self.call('save',title='Payments',brief='Help guests claim expenses.')
+        self.ask.assert_not_called()
+
+    def answer(self,config,request):
+        if request['task']==i.DRAFT:
+            return proposal()
+        if request['task']==i.ESTIMATE:
+            return dict(estimates=[dict(id=s['id'],hours=4,ready=True,dependencies_confirmed=self.ready,
+                                         note='Check payment') for s in request['stories']])
+        if request['task']==i.REVIEW:
+            return dict(summary='Reviewed',checks=[dict(id=s['id'],ready=True,note='Good')
+                                                   for _,_,s in i.rows(request)])
+        return dict(answer='The receipt is printable.')
+
+    def call(self,action,**fields):
+        body=dict(team='a',action=action,**fields)
+        if hasattr(self,'item'):
+            body.update(id=self.item['id'],version=self.item['version'])
+        i.api(self.server,self.data,self.portfolio,body)
+        for _,future in self.server.initiative_jobs.values():
+            future.exception(timeout=3)
+        self.item=i.api(self.server,self.data,self.portfolio,{})['items'][0]
+        return self.item
+
+    def test_full_cycle(self):
+        self.assertEqual(self.call('generate')['stage'],'Review')
+        self.assertEqual(self.call('discuss',message='Is it printable?')['messages'][-1]['by'],'PO')
+        self.assertEqual(self.call('revise',message='Include print')['stage'],'Review')
+        self.call('approve')
+        self.ready=False
+        self.assertEqual(self.call('refine')['stage'],'Needs refinement')
+        self.ready=True
+        self.assertEqual(self.call('refine')['stage'],'Ready for sprint')
+        self.assertEqual([c.args[0]['po_terminal']['role'] for c in self.ask.call_args_list[-2:]],['Engineer','PO'])
+        p=i.overlay(self.data,self.portfolio)
+        ids=[s['id'] for s in p['stories']]
+        state=sp.load(self.data)
+        self.assertFalse(state.get('briefs'))
+        for team,selection in [('b',ids),('a',[]),('a',ids[:1]*2),('a',['missing'])]:
+            with self.assertRaises(ValueError):
+                i.select(state,team,selection)
+        handler=SimpleNamespace(portfolio=lambda:p,server=self.server)
+        runs=[dict(team='a',id='r',created='now',people=[dict(name='PO',role='Product Owner',token_hash='mock')])]
+        sp.manager(handler,self.data,runs,dict(team='a',action='plan_ready',stories=ids[:1]))
+        state=sp.load(self.data)
+        b=state['briefs'][0]
+        self.assertTrue(sp.sessions.running(b))
+        self.assertEqual(b['backlog_scope'][0]['estimate'],4)
+        self.assertEqual(len(i.select(state,'a',ids[1:])),1)
+        with self.assertRaises(ValueError):
+            i.select(state,'a',ids[:1])
+        row=dict(existing_id=ids[0],title='Wrong',acceptance=p['stories'][0]['acceptance'])
+        body=dict(action='sprint_draft',stories=[row])
+        with self.assertRaises(ValueError):
+            i.bind(b,body)
+        row.update(title=p['stories'][0]['title'])
+        i.bind(b,body)
+        self.assertEqual(row['feature'],p['features'][0]['id'])
+        plan=dict(action='sprint_plan',brief_id=b['id'],version=b['version'],start='2099-01-01',
+            goal='Offer receipts',success='Receipt visible',done='Tests passed',confidence='High',
+            risks='Payment delays',dependencies='Payments',reviewed='Team confirmed',team_agreed=True,
+            members=[dict(name='Engineer',role='Developer',available=8)],
+            work=[dict(row,owner='Engineer',hours=4,start='2099-01-02',end='2099-01-02',approach='Show totals')])
+        ctx=sp.team_context(p,self.team,[],dict(events=[]))
+        ctx['windows']=[dict(id=plan['start'],end='2099-01-14',name='Sprint')]
+        sp.brief_reply(state,self.team,dict(name='PO'),plan,ctx)
+        board=state['boards'][0]
+        self.assertEqual(board['phase'],'review')
+        self.assertEqual(board['stories'][0]['epic_title'],'Better bookings')
+        self.assertEqual(len(i.select(state,'a',ids[1:])),1)
+        self.assertNotIn('Backlog or parent mismatch',sp.alignment.inspect(p,board)['rows'][0]['gaps'])
+
+    def test_rejection(self):
+        self.call('generate')
+        with self.assertRaises(ValueError):
+            self.call('refine')
+        self.call('reject')
+        with self.assertRaises(ValueError):
+            self.call('approve')
+        self.assertFalse(i.overlay(self.data,self.portfolio)['stories'])
+
+    def test_invalid_proposal(self):
+        self.ask.side_effect=lambda *_: dict(summary='Empty',epics=[])
+        self.assertTrue(self.call('generate')['error'])
+        self.assertEqual(self.item['stage'],'Draft')
+        self.assertFalse(self.item['epics'])
+
+    def test_unknown_engineer(self):
+        self.config['engineering']['members']['Engineer']['paused']=True
+        with self.assertRaises(ValueError):
+            self.call('generate')
+        self.ask.assert_not_called()
+
+    def test_stale_review(self):
+        self.call('generate')
+        self.item['version']-=1
+        with self.assertRaises(ValueError):
+            self.call('approve')
+
+    def test_partial_refinement_preserves_ready_work(self):
+        self.call('generate')
+        self.call('approve')
+        def partial(config, request):
+            answer=self.answer(config,request)
+            if 'estimates' in answer:
+                answer['estimates'][1]['hours']=None
+            return answer
+        self.ask.side_effect=partial
+        item=self.call('refine')
+        self.assertEqual(item['stage'],'Needs refinement')
+        ids=[s['id'] for _,_,s in i.rows(item)]
+        state=sp.load(self.data)
+        self.assertEqual(len(i.select(state,'a',ids[:1])),1)
+        with self.assertRaises(ValueError):
+            i.select(state,'a',ids[1:])
+        self.ask.side_effect=self.answer
+        self.assertEqual(self.call('refine')['stage'],'Ready for sprint')
+        self.assertEqual(len(self.ask.call_args_list[-2].args[1]['stories']),1)

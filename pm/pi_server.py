@@ -18,6 +18,7 @@ BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 import build
 import team_design
+import initiatives
 import team_manage
 import pi_planning as pi
 import pi_checkin as checkins
@@ -36,6 +37,7 @@ class PlannerServer(HTTPServer):
 
     def service_actions(self):
         team_design.finish(self, DATA)
+        initiatives.finish(self, DATA)
         if self.dispatcher and self.dispatcher.has_reply():
             self.next_tick = 0
         if not self.scheduler_enabled or monotonic() < self.next_tick:
@@ -45,7 +47,7 @@ class PlannerServer(HTTPServer):
 
     def tick(self):
         try:
-            portfolio = team_design.merge(DATA, json.loads((DATA / "portfolio.json").read_text(encoding="utf-8")))
+            portfolio = initiatives.overlay(DATA, team_design.merge(DATA, json.loads((DATA / "portfolio.json").read_text(encoding="utf-8"))))
             calendar = build.calendar_schedule({team["id"] for team in portfolio["teams"]})
             runs = pi.read_runs(DATA)
             clock = datetime.now(ZoneInfo("Europe/London"))
@@ -116,7 +118,7 @@ class Handler(BaseHTTPRequestHandler):
         return body
 
     def portfolio(self):
-        return team_design.merge(DATA, json.loads((DATA / "portfolio.json").read_text(encoding="utf-8")))
+        return initiatives.overlay(DATA, team_design.merge(DATA, json.loads((DATA / "portfolio.json").read_text(encoding="utf-8"))))
 
     def sprint_mailbox(self,team,owner,body,runs):
         portfolio = self.portfolio()
@@ -138,7 +140,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self.founder():
                 return self.deliver(403, b"Open the dashboard from the local PI Planning launcher.", "text/plain")
             html = (BASE.parent / "dashboard" / "index.html").read_bytes()
-            teams = self.portfolio()["teams"]
+            teams = team_design.merge(DATA, json.loads((DATA / "portfolio.json").read_text(encoding="utf-8")))["teams"]
             html = html.replace(b"/*__TEAM_LIST__*/null", json.dumps(teams).replace("<",r"\u003c").encode())
             return self.deliver(200, html, "text/html; charset=utf-8")
         if not url.path.startswith("/api/pi/"):
@@ -162,6 +164,10 @@ class Handler(BaseHTTPRequestHandler):
                     archive.write(BASE.parent / "LICENSE","progrello-host/LICENSE")
             return self.deliver(200,bundle.getvalue(),"application/zip",
                                 [("Content-Disposition","attachment; filename=progrello-host.zip")])
+
+        if url.path == "/api/pi/initiatives":
+            body = self.request_data() if write else {}
+            return self.reply(200,initiatives.api(self.server,DATA,self.portfolio(),body))
 
         if url.path == "/api/pi/team-design" and write:
             return self.reply(200,team_design.api(self.server,DATA,self.portfolio(),self.request_data()))
@@ -218,6 +224,8 @@ class Handler(BaseHTTPRequestHandler):
         runs = pi.read_runs(DATA)
         if url.path == "/api/pi/sprints":
             body = self.request_data() if write else {"team": parse_qs(url.query).get("team", [""])[0]}
+            if body.get("action") in ("submit_brief","submit_and_plan"):
+                raise ValueError("Create an initiative in Backlog first.")
             return self.reply(200, sprints.manager(self, DATA, runs, body))
         if bot:
             digest = pi.token_hash(bearer)

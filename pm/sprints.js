@@ -187,12 +187,12 @@ function allocationView(board,compose=false){
     const valid=owner.length===1&&owner[0].status!=="Ambiguous"&&s.owner;
     if(valid){owned++;leads.add(s.owner)}
     const feature=F[s.feature]||F[S[s.id]?.feature],epic=E[s.epic]||E[feature?.epic];
-    const group=epic?.title||String(s.epic||"Unmapped").replace(/^EP-\S+\s+/,"");
+    const group=epic?.title||s.epic_title||String(s.epic||"Unmapped").replace(/^EP-\S+\s+/,"");
     if(!groups.has(group))groups.set(group,[]);
     const help=matches.filter(m=>m.indexes.includes(i)&&(m.member||m.attempts.length));
     groups.get(group).push(`<details class="story-owner">
       <summary><span>${esc(s.title)}</span><span class="lead-labels">${chip(valid?s.owner:"Needs owner",valid?"teal":"amber")}${help.filter(m=>m.reply?.agreed).map(m=>chip("+ "+m.member+" · "+m.role.split(" (")[0],"slate")).join("")}</span></summary>
-      <small>${esc(feature?.title||"Feature under review")} · ${s.hours??"—"}h ${s.start&&s.end?" · "+esc(fmtd(s.start))+" – "+esc(fmtd(s.end)):""}</small>
+      <small>${esc(feature?.title||s.feature_title||"Feature under review")} · ${s.hours??"—"}h ${s.start&&s.end?" · "+esc(fmtd(s.start))+" – "+esc(fmtd(s.end)):""}</small>
       ${help.map(m=>`<div>${esc(m.role)} ${m.member?helper(m,i):chip("No agreement","amber")}</div>`).join("")}
       ${S[s.id]?routeLink("story",s.id,"Story ↗"):""}</details>`);
   });
@@ -370,6 +370,8 @@ function sprintWorkspace(team,requested){
   const root=$("#workspace");
   if(!root)return;
   let data, busy=false, timer;
+  const scopeTitles=new Map();
+  const backlogLink=(id,label)=>scopeTitles.has(id)?`<a href="#/backlog">${esc(label)}</a>`:routeLink("story",id,label);
   const base="#/sprints/"+team.id;
   const dateLabel=d=>new Date(d+"T12:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});
   const range=b=>esc(b.name)+" · "+dateLabel(b.start||b.id)+" – "+dateLabel(b.end);
@@ -483,9 +485,9 @@ function sprintWorkspace(team,requested){
         <div>${known?bar(p.delivered,p.total):""}<small>${known?p.delivered+" / "+p.total+" delivered":"Progress unknown"}</small></div>
         <div>${chip(t.late?t.late+" after "+dateLabel(t.end)+(t.stale?" · stale":""):t.stale?"Stale target":t.end?"Target "+dateLabel(t.end):"No target date",t.late||t.stale?"amber":"slate")}</div></div>`}).join("")}
       <p class="mut sm">Portfolio snapshot ${esc(a.generated?.slice(0,10)||"undated")} · Vision ${esc(a.vision||"unconfirmed")} · Delivery counts cover the full roadmap item.</p>
-      ${gaps.map(r=>`<details class="scope-group"><summary>${esc(S[r.id]?.title||r.id)}</summary><p>${esc(r.gaps.join(" · "))}</p><p>${esc(readable(docs?.stories[r.id]?.reason||"Definition review needed."))}</p>${routeLink("story",r.id,"Backlog ↗")}</details>`).join("")}
-      ${Object.entries(docs?.epics||{}).filter(([id,d])=>/proposed|not approved/i.test(d.success)).map(([id,d])=>`<details class="scope-group"><summary>${esc(E[id]?.title||"Epic under review")} · Proposed success measure</summary><p>${esc(readable(d.success))}</p></details>`).join("")}
-      <details class="scope-group"><summary>Trace all stories · ${n}</summary>${rows.map(r=>`<p>${routeLink("story",r.id,S[r.id]?.title||r.id)}<br>${esc(r.themes.join(", ")||"No theme")} → ${esc(r.targets.join(", ")||"Unmapped")}</p>`).join("")}</details>
+      ${gaps.map(r=>`<details class="scope-group"><summary>${esc(S[r.id]?.title||scopeTitles.get(r.id)||r.id)}</summary><p>${esc(r.gaps.join(" · "))}</p><p>${esc(readable(docs?.stories[r.id]?.reason||"Definition review needed."))}</p>${backlogLink(r.id,"Backlog ↗")}</details>`).join("")}
+      ${Object.entries(docs?.epics||{}).filter(([id,d])=>/proposed|not approved/i.test(d.success)).map(([id,d])=>`<details class="scope-group"><summary>${esc(E[id]?.title||scopeTitles.get(id)||"Epic under review")} · Proposed success measure</summary><p>${esc(readable(d.success))}</p></details>`).join("")}
+      <details class="scope-group"><summary>Trace all stories · ${n}</summary>${rows.map(r=>`<p>${backlogLink(r.id,S[r.id]?.title||scopeTitles.get(r.id)||r.id)}<br>${esc(r.themes.join(", ")||"No theme")} → ${esc(r.targets.join(", ")||"Unmapped")}</p>`).join("")}</details>
       </details>
     </section>`;
   }
@@ -734,7 +736,7 @@ function sprintWorkspace(team,requested){
       const ref=S[s.existing_id];
       const f=F[s.feature]||F[ref?.feature];
       const e=E[s.epic]||E[f?.epic]||E[ref?.epic];
-      const epic=e?.title||readable(s.epic),feature=f?.title||readable(s.feature);
+      const epic=e?.title||scopeTitles.get(s.epic)||readable(s.epic),feature=f?.title||scopeTitles.get(s.feature)||readable(s.feature);
       if(epic&&feature)mapped++;
       if(feature)features.add([epic,feature].join("/"));
       const name=epic||"Epic to confirm";
@@ -854,12 +856,9 @@ function sprintWorkspace(team,requested){
   }
   function backlogView(){
     return `<div class="section-title"><h2>Founder review</h2>
-      <button type="button" class="pi-button" data-new-brief>+ New brief</button></div>
-      <details class="spbox" id="new-brief" ${data.briefs.length?"":"open"}><summary>Brief ${esc(team.name)}</summary>
-      <div class="spgrid"><form data-sp><label>What should the team deliver next sprint?
-      <textarea required maxlength="3000" name="brief" rows="3" placeholder="Describe the outcome and any constraints."></textarea></label>
-      <label>Optional start date<input type="date" name="requested_start"></label>
-      ${btn("Save brief","submit_brief",true)} ${btn("Kick off sprint planning","submit_and_plan")}<p class="mut">Only kickoff contacts Claude.</p></form>${connection()}</div></details>
+      <div class="row"><a href="#/backlog">Backlog</a><button type="button" class="pi-button" data-choose-ready>Choose ready stories</button></div></div>
+      ${data.briefs.length?"":'<p class="mut">Select refined stories to plan your first sprint.</p>'}
+      <details class="spbox"><summary>PO connection</summary>${connection()}</details>
       ${data.briefs.map((brief,i)=>{
         if(!i)return proposal(brief);
         const sprint=data.boards.find(board=>board.id===brief.board)||brief.draft?.window;
@@ -1043,7 +1042,7 @@ function sprintWorkspace(team,requested){
     const {groups,deferred,committed,featureCount}=sprintScopeModel(b.stories);
     const labels=["Done","In review","In progress","To do","Blocked"];
     const number=(n,label)=>n+" "+label+(n===1?"":"s");
-    const name=(v,fallback)=>String(v||"").replace(/^(?:EP|FT|ST)-[\w-]+\s*(?:[·:–—-]\s*)?/i,"").trim()||readable(v)||fallback;
+    const name=(v,fallback)=>scopeTitles.get(v)||String(v||"").replace(/^(?:EP|FT|ST)-[\w-]+\s*(?:[·:–—-]\s*)?/i,"").trim()||readable(v)||fallback;
     const key=(...parts)=>esc(JSON.stringify(["scope",b.id,...parts]));
     const mark=status=>`<i class="ss-dot ss-${labels.indexOf(status)}"></i>`;
     function meter(rows){
@@ -1059,7 +1058,7 @@ function sprintWorkspace(team,requested){
         <div class="ss-info">${esc(meta.filter(Boolean).join(" · "))}</div>
         ${s.note?`<p>${esc(readable(s.note))}</p>`:""}
         ${s.acceptance?`<small>Acceptance criteria</small><p>${esc(readable(s.acceptance))}</p>`:""}
-        ${s.existing_id&&S[s.existing_id]?`<a href="#/story/${encodeURIComponent(s.existing_id)}">Backlog ↗</a>`:""}</details>`;
+        ${s.existing_id&&(S[s.existing_id]||scopeTitles.has(s.existing_id))?backlogLink(s.existing_id,"Backlog ↗"):""}</details>`;
     }
     function branch(level,title,rows,keys,inside){
       const {hours,counts}=sprintScopeStats(rows),blocked=counts.get("Blocked");
@@ -1162,6 +1161,11 @@ function sprintWorkspace(team,requested){
         const drafts=new Map([...root.querySelectorAll("[data-feedback]")].filter(el=>el.dataset.feedback!==id).map(el=>[el.dataset.feedback,{text:el.elements.note.value,choices:el._choices,staffing:el.dataset.staffing,review:el.dataset.review}]));
         const expanded=new Set([...root.querySelectorAll(".execution-panel details[open],.sprint-scope details[open],.po-chat details[open]")].map(el=>el.dataset.liveKey));
         data=result;
+        for(const brief of data.briefs)for(const s of brief.backlog_scope||[]){
+          scopeTitles.set(s.id,s.title);
+          scopeTitles.set(s.epic,s.epic_title);
+          scopeTitles.set(s.feature,s.feature_title);
+        }
         paint();
         for(const el of root.querySelectorAll(".execution-panel details[data-live-key],.sprint-scope details[data-live-key],.po-chat details[data-live-key]")){
           if(expanded.has(el.dataset.liveKey))el.open=true;
@@ -1348,11 +1352,7 @@ function sprintWorkspace(team,requested){
       note.scrollTop=0;
       return;
     }
-    if(e.target.closest("[data-new-brief]")){
-      const container=root.querySelector("#new-brief");
-      container.open=true;
-      container.querySelector("textarea").focus();
-    }
+    if(e.target.closest("[data-choose-ready]"))chooseReady(team);
   };
   root.addEventListener("input",e=>{
     const note=e.target;

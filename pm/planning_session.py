@@ -44,6 +44,11 @@ def change(handler,state,team,runs,body,brief):
     sp.require(not any(running(b) for b in state.get('briefs',[]) if b['team']==key),'Another planning session is already running for this team.')
     sp.require(not board or (not board.get('approvals') and board['end']>=datetime.now(ZoneInfo('Europe/London')).date().isoformat()),
                'Reopen approvals or select a current sprint before planning.')
+    if not board and brief.get('backlog_scope'):
+        import initiatives
+        taken=initiatives.allocated(state,brief['id'])
+        sp.require(not any(s['id'] in taken for s in brief['backlog_scope']),
+                   'A selected story is reserved by another sprint.')
     if action=='clarify_check':
         import blockers
         sp.require(board and last.get('watch'),'No open review.')

@@ -69,6 +69,8 @@ PORTFOLIO_CSS = open(os.path.join(WS, "pm", "portfolio.css")).read()
 
 PTEMPLATE = PTEMPLATE.replace("/*__TEAM_JS__*/", open(os.path.join(WS,"pm","team_design.js")).read())
 PORTFOLIO_CSS += open(os.path.join(WS,"pm","team_design.css")).read()
+PTEMPLATE = PTEMPLATE.replace("/*__INITIATIVES_JS__*/", open(os.path.join(WS,"pm","initiatives.js")).read())
+PORTFOLIO_CSS += open(os.path.join(WS,"pm","initiatives.css")).read()
 PTEMPLATE = PTEMPLATE.replace("/*__SPRINT_JS__*/", open(os.path.join(WS,"pm","sprints.js")).read())
 PTEMPLATE = PTEMPLATE.replace("/*__AUTHORITY_JS__*/", open(os.path.join(WS,"pm","authority.js")).read())
 PORTFOLIO_CSS += open(os.path.join(WS,"pm","authority.css")).read()

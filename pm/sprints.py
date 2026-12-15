@@ -149,6 +149,11 @@ def brief_reply(state, team, owner, body, context):
     brief = find([b for b in state.get('briefs', []) if b['team']==key], body['brief_id'])
     require(not brief.get('board') and type(body.get('version')) is int
             and brief['version']==body['version'], 'Brief already planned or changed. Refresh the inbox.')
+    import initiatives
+    if brief.get('backlog_scope'):
+        require(not any(s['id'] in initiatives.allocated(state,brief['id']) for s in brief['backlog_scope']),
+                'A selected story is reserved by another sprint.')
+    initiatives.bind(brief,body)
     previous=conversation(state,brief)
     context=scoped(context,brief)
     if body['action']=='sprint_plan' and brief.get('auto_estimate'):
@@ -202,6 +207,9 @@ def brief_reply(state, team, owner, body, context):
             story = dict(id=reference or uid(), title=pi.text(row['title'],300),
                          acceptance=pi.text(row['acceptance']), feature=pi.text(row['feature'],250),
                          epic=pi.text(row['epic'],250), status='Proposed', existing_id=reference)
+            if brief.get('backlog_scope'):
+                source = find(brief['backlog_scope'],reference)
+                story.update(epic_title=source['epic_title'],feature_title=source['feature_title'])
             board['stories'].append(story)
             work.append(dict(row, id=story['id']))
         commit(board, dict(body, work=work), owner['name'])
@@ -315,7 +323,7 @@ def inbox(state,team,owner,context=None):
             'Start Sprint Planning now. Use the first upcoming open sprint after the current one for “next sprint”. '
             'Review the founder brief against your authoritative team backlog, agreed PI objectives, '
             'existing sprint commitments and the supplied Progrello snapshot. Confirm capacity and scope with '
-            'the team. Reuse story IDs where available. Author missing stories and acceptance criteria. '
+            'the team. Reuse story IDs where available. For backlog_scope copy all selected IDs into existing_id and preserve titles and acceptance exactly. Only author missing stories for legacy briefs without backlog_scope. '
             'Choose an open sprint and return the complete team-agreed plan using brief_plan. '
             'Describe the sources and priorities you reviewed, reused work and what was deferred. '
             'If confirmation is missing, submit brief_draft with a proposed goal and candidate stories. '
@@ -547,10 +555,16 @@ def manager(handler, data, runs, body):
         pi.save_json(data,FILE,state)
         if action=='kickoff':
             extra['selected'] = body['board']
-    elif action in ('submit_brief','submit_and_plan'):
-        brief = pi.text(body['brief'],3000)
+    elif action in ('submit_brief','submit_and_plan','plan_ready'):
+        scope = []
+        if action=='plan_ready':
+            import initiatives
+            scope = initiatives.select(state,key,body['stories'])
+            brief = 'Plan selected backlog work · '+', '.join(s['title'] for s in scope)[:2850]
+        else:
+            brief = pi.text(body['brief'],3000)
         briefs = state.setdefault('briefs', [])
-        require(not any(b['team']==key and b['brief']==brief and not b.get('board') for b in briefs),
+        require(scope or not any(b['team']==key and b['brief']==brief and not b.get('board') for b in briefs),
                 'This brief is already in the team’s PO inbox.')
         briefs.insert(0, dict(id=uid(), team=key, brief=brief, created=pi.now(), version=0,managed=bool(getattr(getattr(handler,'server',None),'dispatcher',None)),
                               prompt=prompts.load(data)['sprint-planning']['prompt']))
@@ -560,7 +574,9 @@ def manager(handler, data, runs, body):
             require(requested>=datetime.now(ZoneInfo('Europe/London')).date().isoformat(),'Choose today or a future start date.')
             briefs[0]['requested_start']=requested
             scoped(dict(windows=windows(build.calendar_schedule({key}),key)),briefs[0])
-        if action=='submit_and_plan':
+        if scope:
+            briefs[0]['backlog_scope'] = scope
+        if action in ('submit_and_plan','plan_ready'):
             sessions.change(handler,state,team,runs,dict(action='start_planning'),briefs[0])
         pi.save_json(data,FILE,state)
     elif action=='reply_brief':

@@ -249,6 +249,10 @@ def prepare(team, event, runs, state, context):
         inbox = sprints.inbox(state,team,owner,context)
         brief = sprints.find(inbox['briefs'],event['id'])
         context=sprints.scoped(context,brief)
+        if brief.get('backlog_scope'):
+            inbox['brief_instructions']+=(' Limit work to brief.backlog_scope. Include every selected story once, '
+                'use id as existing_id and copy title, acceptance, epic and feature verbatim. '
+                'Use estimate as engineering input. Reconfirm dates and capacity. No new stories.')
         if event['kind']=='consolidate':
             est=brief['estimation']
             if any(not est['replies'][name]['agreed'] for name in engineering.active(est)):

@@ -170,31 +170,7 @@ function setAppearance(light){
   document.documentElement.dataset.mode=light?"light":"dark";
   $("#appearance").innerHTML=strategyIcon(light?"moon":"sun")+(light?"Dark":"Light");
 }
-function showBrief(){
-  const dialog=$("#brief-dialog");
-  if(!dialog.firstElementChild){
-    dialog.innerHTML=`<form class="sp"><div class="section-title"><h2>Brief a product owner</h2><button type="button" class="back" data-dismiss>Close</button></div>
-      <label>Team<select name="team">${P.teams.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("")}</select></label>
-      <label>What should the team deliver?<textarea name="brief" rows="5" maxlength="3000" required placeholder="Describe the outcome and any constraints"></textarea></label>
-      <p class="mut" role="status"></p><button class="pi-button" type="submit">Send brief to PO</button></form>`;
-    const form=dialog.querySelector("form");
-    dialog.querySelector("[data-dismiss]").onclick=()=>dialog.close();
-    form.onsubmit=async event=>{
-      event.preventDefault();
-      const team=form.elements.team.value;
-      const submit=form.querySelector("[type=submit]");
-      submit.disabled=true;
-      try{
-        await piRequest("sprints",{team,brief:form.elements.brief.value,action:"submit_brief"});
-        form.reset();
-        dialog.close();
-        location.hash="#/sprints/"+encodeURIComponent(team);
-      }catch(error){form.querySelector("[role=status]").textContent=error.message}
-      finally{submit.disabled=false}
-    };
-  }
-  dialog.showModal();
-}
+function showBrief(){initiativeEditor()}
 async function showPOWork(){
   const box=$("#po-work");
   if(!box||!PI_LOCAL)return;
@@ -239,7 +215,7 @@ function overview(){
     <div class="briefing"><div class="eyebrow">${esc(P.portfolio.name)}</div><small class="as-of">${esc((M.last_success||P.generated||"").slice(0,10))}</small>
     <h1>${risk?`${risk} of ${active.length} active epics <em>at risk</em>`:`${active.length} active epics`}</h1>
     <p>${unknown?unknown+" with unknown health · ":""}${esc(P.flow.load.total)} open approved work packages</p>
-    <div class="row">${PI_LOCAL?'<button type="button" class="pi-button launch-brief">'+strategyIcon("spark")+'Brief a PO</button>':""}
+    <div class="row">${PI_LOCAL?'<button type="button" class="pi-button launch-brief">'+strategyIcon("spark")+'New initiative</button>':""}
     <a class="pi-button pi-secondary" href="#/risks">Review risks ↗</a></div></div>
     <div class="dial"><svg viewBox="0 0 200 200" fill="none" stroke-width="10" aria-hidden="true">${arcs}</svg><strong>${active.length}</strong><small>Active epics</small></div>
   </div>
@@ -674,7 +650,9 @@ function backlog(){
   const es=filt();
   const fl=`<div class="flt">${sel("vs","Value stream",P.value_streams.map(v=>[v.id,v.name]))}${sel("th","Theme",P.strategy.themes.map(t=>[t.id,t.title]))}${sel("ty","Epic type",[["business","Business"],["enabler","Enabler"]])}${sel("ap","Approval",[...new Set(P.epics.map(e=>e.approval_state))].map(x=>[x,x]))}${sel("dl","Lifecycle",[["open","Open"],["done","Completed"]])}${sel("hl","Health",[...new Set(P.epics.map(e=>e.health.value))].map(x=>[x,x]))}</div>`;
   const list=`<div class="backlog-hierarchy" aria-label="Epic, feature and story hierarchy">${es.map(backlogEpic).join("")||'<p class="mut">No epics match the selected filters.</p>'}</div>`;
-  return `<div class="section-title"><h1>Portfolio backlog</h1><a href="#/sprints" class="pi-button">Send planning brief</a></div>
+  if(PI_LOCAL)queueMicrotask(loadInitiatives);
+  return `<div class="section-title"><h1>Portfolio backlog</h1>${PI_LOCAL?'<button class="pi-button launch-brief">+ New initiative</button>':""}</div>
+    ${PI_LOCAL?'<section id="initiatives" aria-label="Team initiatives"></section><h2>Portfolio epics</h2>':""}
     ${fl}<p class="sm mut">${es.length} of ${P.epics.length} epics</p>${list}`;
 }
 
@@ -1772,6 +1750,7 @@ async function generateCeremonyPrompt(form){
 /* ---------- router ---------- */
 /*__SPRINT_JS__*/
 /*__TEAM_JS__*/
+/*__INITIATIVES_JS__*/
 /*__AUTHORITY_JS__*/
 const pages={sprints,overview,strategy,streams,teams,backlog,roadmap,calendar,flow,risks,settings};
 const detailsPages={epic:epicPage,capability:capabilityPage,feature:featPage,story:storyPage,task:taskPage,stream:streamProfile};

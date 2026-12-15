@@ -108,3 +108,13 @@ The terminal host uses a local Unix socket with account checks. Anyone controlli
 On a Mac, the launcher labels each tab with its project, team and role, for example `Studio-Platform-PO`. Repeated roles are numbered. The Claude sessions panel shows the same labels. Labels describe the original pairing. The connector verifies the full saved session ID and working directory before dispatch.
 
 For wizard-connected teams, **Claude sessions → Open missing tabs** asks for confirmation before opening closed sessions. It skips existing peers and recently launched sessions. It uses the saved session ID and requests a resume when local Claude history exists. Older teams keep their internal peer names. This does not automatically start a sprint.
+
+## From initiative to sprint
+
+1. In **Backlog → New initiative**, select a team, describe the desired outcome and save. Drafts persist locally in the planner’s sprint data. Saving sends nothing.
+2. **Generate backlog** contacts the paired PO with the brief and team context. This needs a configured dispatcher, a verified PO terminal and enrolled engineers. The standalone demo supports drafts only.
+3. Expand epics, features and stories to review value, priority, acceptance, dependencies and preliminary hours. **Discuss** asks a question. **Request changes** asks for a replacement proposal. **Reject** ends review. **Approve backlog** confirms scope only.
+4. **Refine with team** requests estimates and dependency checks from the assigned engineers, then a PO review. Only stories with positive confirmed hours and both checks can be selected. Recheck remaining work after blockers clear. If a request is interrupted, check the paired terminal before retrying. Live requests use your agent allowance.
+5. In **Sprints → Choose ready stories**, select scope and optionally a start date. **Kick off sprint planning** starts team planning. Selected work is reserved. Unselected and explicitly deferred stories remain available. Sprint approval and starting delivery are separate actions.
+
+Existing plans are preserved. Scope already selected for a sprint is locked against replacement. Use a follow-up initiative for additional work. The planner adds refined records to the team’s planning context without rewriting the portfolio snapshot.

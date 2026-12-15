@@ -24,7 +24,12 @@ def designs(data):
 
 def merge(data, portfolio):
     known = {t["id"] for t in portfolio["teams"]}
-    portfolio["teams"].extend(v["team"] for k,v in designs(data).items() if k not in known)
+    saved = designs(data)
+    portfolio["teams"].extend(v["team"] for k,v in saved.items() if k not in known)
+    approvals = {k:v["approved"] for k,v in saved.items() if v.get("approved")}
+    for team in portfolio["teams"]:
+        if team["id"] in approvals:
+            team["team_created_at"] = approvals[team["id"]]
     records = team_manage.edits(data)
     portfolio["teams"] = [team_manage.overlay(t,records.get(t["id"])) for t in portfolio["teams"]
                           if not records.get(t["id"],{}).get("deleted")]

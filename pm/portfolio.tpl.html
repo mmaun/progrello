@@ -2032,7 +2032,7 @@ function showMailStatus(){
     const item=mailStatus.teams?.[node.dataset.poHealth];
     if(!item)continue;
     node.innerHTML=chip(item.label,item.alert?"red":item.label==="On demand"?"teal":"slate")+
-      ` <span class="sm mut">${item.pending} pending · Last PO read ${stamp(item.last)} (London) ${esc(item.source||"")} ${esc(item.problem||"")}</span>`;
+      ` <span class="sm mut">${item.pending} pending${item.ceremony?" · "+esc(item.ceremony):""}${item.last?" · Last PO read "+stamp(item.last)+" (London)":""}${item.problem?" · "+esc(item.problem):""}</span>`;
   }
 }
 async function refreshMailStatus(){

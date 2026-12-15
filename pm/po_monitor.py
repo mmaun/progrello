@@ -152,6 +152,10 @@ def summary(portfolio, runs, state, service, records):
         if standalone:
             checks.append(standalone)
         jobs = [records.get(event_id(event),{}) for event in queue]
+        check_ids = {e['id'] for e in queue if e['kind']=='check'}
+        ceremony = next((check['ceremony']['title'] for run in runs if run['team']==key
+                         for check in run.get('checkins',[]) if check['id'] in check_ids
+                         and (check.get('ceremony') or {}).get('title')), None)
         failed = any(j.get('failure') for j in jobs)
         overdue = any(time.time()-datetime.fromisoformat(e['at']).timestamp() >= ALERT_AFTER for e in queue)
         config = service.get('agents',{}).get(key)
@@ -172,7 +176,7 @@ def summary(portfolio, runs, state, service, records):
         else:
             label = 'Manual inbox' if owner else 'PO setup needed'
         result[key] = dict(name=team['name'], last=max(checks,default=None), pending=len(queue),
-                           label=label, alert=failed or overdue,
+                           label=label, ceremony=ceremony, alert=failed or overdue,
                            source=config.get('description') if enabled else None,
                            problem=next((j['problem'] for j in jobs if j.get('problem')), None))
     return dict(teams=result)
@@ -864,6 +868,8 @@ class Dispatcher:
                     trace = [(Path(f.filename).name,f.name,f.lineno) for f in traceback.extract_tb(exc.__traceback__)]
                     print(type(exc).__name__,trace,flush=True,file=sys.stderr)
                     reason = str(exc) if str(exc) in ('Saved PO conversation unavailable','Claude session unavailable','PO inbox unavailable','No JSON action in PO response','Unexpected PO action','Expected a PO action') else 'Delivery or response validation failed'
+                    if str(exc)=='No confirmed live dispatch':
+                        reason='The connector could not confirm that the message was sent.'
                     correction=resolution.advice(exc)
                     if correction:
                         reason=correction

@@ -1,5 +1,6 @@
 """Queue due Calendar ceremonies in existing team PO inboxes."""
-from datetime import time
+from datetime import time, datetime, timezone
+from zoneinfo import ZoneInfo
 from hashlib import sha256
 import re
 
@@ -45,6 +46,35 @@ def event_time(event):
     return time.fromisoformat(default) if default else None
 
 
+def predates_team(team, ceremony):
+    """The cadence is London local time. Compare scheduled start, not enqueue time."""
+    if not team.get("team_created_at") or not ceremony:
+        return False
+    try:
+        created = datetime.fromisoformat(team["team_created_at"])
+        if created.tzinfo is None:
+            return False
+        scheduled = datetime.fromisoformat(ceremony["date"]+"T"+ceremony["time"])
+        scheduled = scheduled.replace(tzinfo=ZoneInfo("Europe/London"))
+        return scheduled.astimezone(timezone.utc) < created
+    except (KeyError,TypeError,ValueError):
+        return False
+
+
+def skip_early(runs, teams):
+    changed = False
+    for run in runs:
+        team = teams.get(run["team"],{})
+        for check in list(run.get("checkins",[])):
+            if (check.get("stage")=="queued" and not check.get("replies") and not check.get("report")
+                    and not check.get("planning_brief") and predates_team(team,check.get("ceremony"))):
+                run.setdefault("skipped_checkins",[]).append(dict(check,stage="skipped",
+                    reason="Scheduled before the team was created"))
+                run["checkins"].remove(check)
+                changed = True
+    return changed
+
+
 def run_clock(runs, portfolio, calendar, clock, pi, checkins, *, prompt_templates=None):
     """Process each due occurrence once. The caller persists the run changes atomically."""
     prompt_templates = prompt_templates or {}
@@ -53,7 +83,7 @@ def run_clock(runs, portfolio, calendar, clock, pi, checkins, *, prompt_template
     seen = {(r["team"], c["ceremony"]["key"]) for r in runs for c in r.get("checkins", []) if c.get("ceremony")}
     teams = {t["id"]: t for t in portfolio.get("teams", [])}
     blockers = []
-    changed = False
+    changed = skip_early(runs, teams)
     due = []
     for event in calendar["events"]:
         if event["start"] != today or event["status"] in ("actual", "tentative"):
@@ -72,6 +102,8 @@ def run_clock(runs, portfolio, calendar, clock, pi, checkins, *, prompt_template
             if target not in teams or (target, key) in seen:
                 continue
             team = teams[target]
+            if predates_team(team,dict(date=today,time=planned.strftime("%H:%M"))):
+                continue
             candidates = [p for p in team["named"] if p["role"] == "Product Owner"]
             if len(candidates) != 1:
                 blockers.append({"ceremony": event["title"], "team": target, "reason": "Named Product Owner needed"})

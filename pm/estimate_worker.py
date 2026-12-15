@@ -328,7 +328,12 @@ def envelope(job,mid):
 def unwrap(response,job,mid):
     key=task_key(job['team'],job['member'],mid)
     result=response.get('result',{})
-    if response.get('jsonrpc')!='2.0' or response.get('id')!=mid or result.get('id')!=key or result.get('status',{}).get('state')!='completed':
+    if response.get('jsonrpc')!='2.0' or response.get('id')!=mid or result.get('id')!=key:
+        raise ValueError('Agent did not complete this task')
+    status=result.get('status',{})
+    if status.get('state')=='failed' and status.get('reason')=='dispatch_unconfirmed':
+        raise ValueError('No confirmed live dispatch')
+    if status.get('state')!='completed':
         raise ValueError('Agent did not complete this task')
     return result['artifacts'][0]['parts'][0]['data']
 
@@ -388,8 +393,10 @@ def rpc(cfg,req,root):
             if not isinstance(data,dict):raise ValueError('Invalid agent response')
             task['artifacts']=[dict(artifactId=key,parts=[dict(kind='data',data=data)])]
             task['status']['state']='completed'
-        except Exception:
+        except Exception as exc:
             task['status']['state']='failed'
+            if str(exc)=='No confirmed live dispatch':
+                task['status']['reason']='dispatch_unconfirmed'
         save()
         return response(task)
 

@@ -154,3 +154,13 @@ With local work enabled, the PO can return specific acceptance gaps to the origi
 For older drafts in review, use **Ask PO to recheck** once. The PO identifies the remaining gaps. Subsequent actionable corrections trigger another PO planning pass after the safe queue drains. A decision, a missing prerequisite or a stopped queue can leave execution waiting. Each story allows up to two correction submissions per London day and four per sprint. Review the outstanding issue with the PO at the limit.
 
 Local acceptance requires the engineer’s files, test report and evidence plus the PO’s acceptance evidence. It stays **In review** for final sign-off. The PO can plan newly eligible work within the approved dates. Pushes, merges and deployments always remain separate.
+
+## Sprint coordination
+
+Starting a managed sprint requests two-way reporting from its paired product owner. **Two-way connected** means Progrello has received an actual report. The connector checks identity and keeps each sprint separate. A changed identity requires confirmation. A disconnected host can resume with the same pairing. No replacement terminal is created.
+
+If the normal reporting command fails on a same-account team host, Progrello can ask the verified PO to print a sprint-specific status line instead. The local planner scans new output in that paired Claude session’s JSONL file from the time the fallback starts. Only explicitly marked assistant lines for this channel become sprint messages. A report is evidence, never a release instruction. Other accounts need a functioning connector outbox. Agent requests can consume model allowance.
+
+**Sprint → Settings → Team monitoring** controls local checks and the inactivity interval for all sprints on that team. With local execution enabled, defaults are five and thirty minutes. A local check does not call an AI model. New reports, review results and due dependencies can trigger PO coordination. Idle reminders are capped at two per unchanged work state per London day. Event-triggered checks are capped separately. The existing planner must be running.
+
+The PO may request availability from enrolled specialists. Independent evidence review requires an agreed support slot and respects its dates. No consultation grants implementation rights or changes story ownership. The sprint conversation shows the replies. Forecasts are recorded separately from commitments. A manager can keep the approved date or explicitly adopt a forecast inside the sprint when execution is idle. Dates outside the sprint require replanning.

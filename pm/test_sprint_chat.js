@@ -50,3 +50,6 @@ for(const [fields,label] of [[{accepted:"Checked offline"},"Accepted locally"],[
   assert.equal(feed[0].kind,label);
   if(r.gap||r.accepted)assert(feed[0].extra.includes(r.gap||r.accepted));
 }
+const updates=ctx.sprintFeed({stories,execution:{consults:{qa:{question:"Check evidence",member:"QA",review:true,at,reply:"Reviewed",answered:at}},forecasts:{A:{at,planned:day,end:"2026-06-08",evidence:"Engineer estimate"}}}},null);
+assert(updates.some(m=>m.kind==="Schedule"&&m.text.includes("2026-06-08")));
+assert(updates.some(m=>m.who==="QA"&&m.text==="Reviewed"));

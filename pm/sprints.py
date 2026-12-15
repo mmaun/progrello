@@ -510,7 +510,19 @@ def manager(handler, data, runs, body):
     if any(b.get('phase')=='review' and b['team']==key for b in state['boards']):
         import build
         calendar=build.calendar_schedule({t['id'] for t in portfolio['teams']})
-    if action in ('enable_autonomy','pause_autonomy','recheck_autonomy'):
+    if action in ('accept_forecast','keep_commitment'):
+        import coordination
+        board=find(state['boards'],body['board'])
+        require(board['team']==key and board['version']==body.get('version') and board.get('execution',{}).get('autonomy'),'Refresh the sprint first.')
+        coordination.resolve_date(board,body,datetime.now(ZoneInfo('Europe/London')).date().isoformat())
+        pi.save_json(data,FILE,state)
+        handler.server.next_tick=0
+    elif action=='coordination_settings':
+        import coordination
+        coordination.configure(state,key,body)
+        pi.save_json(data,FILE,state)
+        handler.server.next_tick=0
+    elif action in ('enable_autonomy','pause_autonomy','recheck_autonomy'):
         import autonomy
         board=find(state['boards'],body['board'])
         require(board['team']==key and board['version']==body.get('version') and 'execution' in board,'Refresh the sprint first.')
@@ -727,6 +739,8 @@ def manager(handler, data, runs, body):
                 rev=authority.revision(policies,key,b)
                 b['authority_pending']=sum(r['team']==key and r['board']==b['id'] and r['revision']==rev and r['status']=='ask' for r in policies['requests'].values())
             b['midpoint']=execution.midpoint(b)
+            import coordination
+            b['coordination']=coordination.settings(state,key)
             b['po_online']=bool(config.get('po_terminal'))
             b['po_peer']=config.get('po_terminal',{}).get('peer')
             b['session_links']=[dict(name=p['name'],connected=b['po_online'] if p['role']=='Product Owner' else

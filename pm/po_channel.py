@@ -9,7 +9,7 @@ import estimate_worker as worker
 LONDON=ZoneInfo('Europe/London')
 KINDS=('update','blocker','question','decision')
 
-def connect(b,target,today):
+def connect(b,target,today,automatic=False):
     if not target or not target.get('socket') or target.get('paused') or target.get('provider','claude')!='claude':
         raise ValueError('Connect the paired PO terminal first.')
     if b.get('phase')!='started' or not b['start']<=today<=b['end'] or 'execution' not in b:
@@ -22,11 +22,33 @@ def connect(b,target,today):
     identity=worker.request(target,dict(operation='identities',team=team)).get(role,{})
     if not identity.get('verified'):raise ValueError('Open the paired PO terminal and wait until it is available.')
     prior=x.get('channel',{})
+    if automatic and prior and identity['reference']!=prior['reference']:
+        raise ValueError('Pairing changed. Confirm the PO connection.')
     if prior and not prior.get('problem') and not prior.get('offline') and 'Retries exhausted' not in prior.get('issues',{}).values():
         raise ValueError('This PO channel is already connected or pending.')
     x['channel']=dict(at=pi.now(),id=sprints.uid(),role=role,reference=identity['reference'],issues={})
     if not v.get('po_outbox'):x['channel']['offline']='Waiting for two-way connector update'
-    sprints.history(b,'Founder','Requested two-way PO updates')
+    if prior.get('problem') or prior.get('report_session'):
+        import terminal_reports
+        try:terminal_reports.begin(target,b,x['channel'])
+        except (OSError,ValueError,KeyError,TypeError):pass
+    sprints.history(b,'Progrello' if automatic else 'Founder','Requested two-way PO updates')
+
+
+def ensure(b,target,today,monitor):
+    ch=b['execution'].get('channel',{})
+    if ch.get('received') or ch.get('offline'):return
+    if ch.get('answered') and not ch.get('problem'):
+        ch['problem']='No verified report received'
+    if ch and not (ch.get('problem') or 'Retries exhausted' in ch.get('issues',{}).values()):return
+    if ch and monitor.get('link_attempts',0)>=2:return
+    try:
+        connect(b,target,today,automatic=True)
+        monitor.pop('connection_issue',None)
+        if ch:monitor['link_attempts']=monitor.get('link_attempts',0)+1
+    except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
+        monitor['connection_issue']=str(exc)[:120] if isinstance(exc,ValueError) else 'PO connector unavailable'
+
 
 def receive(b,channel,msg):
     mid=msg['id']
@@ -56,6 +78,7 @@ def collect(data,service,today):
         target=service.get('agents',{}).get(b['team'],{}).get('po_terminal') or {}
         old=ch.get('offline')
         ack=[]
+        before=ch.get('offset')
         try:
             if target.get('paused') or target.get('role','PO')!=ch['role'] or not target.get('socket'):
                 raise ValueError('Unpaired PO')
@@ -69,18 +92,22 @@ def collect(data,service,today):
             data_in=worker.request(target,req)
             if data_in.get('reference')!=ch['reference']:raise ValueError('Pairing changed')
             ch.pop('offline',None)
-            for msg in data_in['messages']:
+            reports=[]
+            if ch.get('report_session'):
+                import terminal_reports
+                reports=terminal_reports.read(target,b,ch)
+            for msg in data_in['messages']+reports:
                 if msg.get('board')!=b['id']:continue
                 try:
                     if receive(b,ch,msg):
                         import po_decisions
                         po_decisions.incoming(data,b,msg['id'])
-                    ack.append(msg['id'])
+                    if msg not in reports:ack.append(msg['id'])
                 except (TypeError,KeyError,ValueError,OverflowError):continue
         except (OSError,ValueError,KeyError,TypeError,AttributeError):
             ch['offline']='Check the paired PO connector'
         import decision_sync
-        if decision_sync.reconcile(b) or ack or old!=ch.get('offline'):
+        if decision_sync.reconcile(b) or ack or before!=ch.get('offset') or old!=ch.get('offline'):
             pi.save_json(data,sprints.FILE,state)
         if ack:
             try:worker.request(target,dict(req,ack=ack))

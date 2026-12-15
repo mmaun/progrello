@@ -35,6 +35,28 @@ function initiativeEditor(item){
     });
 }
 
+function chooseRefinement(item,send){
+  const team=P.teams.find(t=>t.id===item.team);
+  const choices=item.epics.flatMap(e=>e.features.map(f=>({
+    id:f.id,title:f.title,epic:e.title,pending:f.stories.filter(s=>!s.ready)
+  }))).filter(f=>f.pending.length);
+  const dialog=initiativeDialog("Refine with team",`
+    <div class="in-select"><b>Choose features</b><output>0 selected</output>
+    <button class="pi-button" type="submit" disabled>Refine selected</button></div>
+    ${choices.map(f=>`<label class="in-choice"><input type="checkbox" name="feature" value="${esc(f.id)}">
+      <span>${esc(f.title)}<small>${item.epics.length>1?esc(f.epic)+" · ":""}${f.pending.length} stor${f.pending.length===1?"y":"ies"}</small></span></label>`).join("")}`,
+    form=>send(undefined,form.getAll("feature")));
+  const submit=dialog.querySelector("[type=submit]");
+  dialog.onchange=()=>{
+    const ids=new FormData(dialog.querySelector("form")).getAll("feature");
+    const stories=choices.filter(f=>ids.includes(f.id)).flatMap(f=>f.pending);
+    const owners=[...new Set(stories.map(s=>s.owner))].map(name=>team?.named?.find(p=>p.name===name)?.role||name);
+    dialog.querySelector("output").textContent=stories.length?
+      `${stories.length} stor${stories.length===1?"y":"ies"} · ${owners.join(", ")} + PO`:"0 selected";
+    submit.disabled=!ids.length;
+  };
+}
+
 function initiativeCard(item,allocated){
   const {id,title,stage,epics,summary,busy,error,messages}=item;
   const team=P.teams.find(t=>t.id===item.team);
@@ -42,7 +64,7 @@ function initiativeCard(item,allocated){
   const ready=stories.filter(s=>s.ready).length;
   const available=stories.filter(s=>s.ready&&!allocated.includes(s.id)).length;
   const refined=stories.some(s=>s.review);
-  const effort=s=>refined?s.estimate:s.hours;
+  const effort=s=>s.review?s.estimate:s.hours;
   const hours=stories.every(effort)?stories.reduce((n,s)=>n+effort(s),0)+" h":"Unknown";
   const step={"Draft":0,"Review":1,"Approved":2,"Needs refinement":2,"Ready for sprint":3}[stage];
   const act=(a,label,primary=false)=>`<button class="pi-button ${primary?"":"pi-secondary"}" data-initiative="${a}">${label}</button>`;
@@ -50,19 +72,20 @@ function initiativeCard(item,allocated){
   const actions=busy?`<span role="status">${waiting[busy]}</span>`:!team?"Team unavailable":
     stage==="Draft"?act("generate","Generate backlog",true)+act("edit","Edit draft"):
     stage==="Rejected"?"":stage==="Ready for sprint"?`<a class="pi-button" href="#/sprints/${encodeURIComponent(item.team)}">Sprints · ${available} available →</a>`:
-    (stage==="Review"?act("approve","Approve backlog",true):act("refine",refined?"Recheck with team":"Refine with team",true))+
+    (stage==="Review"?act("approve","Approve backlog",true):act("refine","Refine with team",true))+
       (stories.some(s=>allocated.includes(s.id))?"":act("revise","Request changes"))+act("discuss","Discuss")+(stage==="Review"?act("reject","Reject"):"");
   return `<article class="in-card" data-item="${esc(id)}">
     <div class="td-actions"><div><small class="mut">${esc(team?.name||"Archived team")}</small><h3>${esc(title)}</h3></div>
       <strong>${esc(stage)}</strong></div>
     ${step===undefined?"":`<div class="in-track">${["Brief","Review","Refinement","Ready"].map((label,i)=>`<span class="${i<=step?"on":""}">${label}</span>`).join("")}</div>`}
-    ${summary?`<p>${esc(summary)}</p>`:""}
-    ${stories.length?`<div class="in-stats"><span>${epics.length} epic${epics.length===1?"":"s"}</span><span>${features.length} feature${features.length===1?"":"s"}</span><span>${stories.length} stor${stories.length===1?"y":"ies"}</span><span>${hours} · ${refined?"Engineering":"PO estimate"}</span>${refined?`<span>${ready}/${stories.length} ready</span>`:""}</div>`:""}
+    ${item.refinement?`<p><b>${esc(item.refinement.features.join(", "))}</b> · ${esc(item.refinement.summary)}</p>
+    <details><summary>Initiative summary</summary><p>${esc(summary)}</p></details>`:summary?`<p>${esc(summary)}</p>`:""}
+    ${stories.length?`<div class="in-stats"><span>${epics.length} epic${epics.length===1?"":"s"}</span><span>${features.length} feature${features.length===1?"":"s"}</span><span>${stories.length} stor${stories.length===1?"y":"ies"}</span><span>${hours} · ${stories.every(s=>s.review)?"Engineering":refined?"Mixed estimates":"PO estimate"}</span>${refined?`<span>${ready}/${stories.length} ready</span>`:""}</div>`:""}
     ${epics.map(e=>`<details><summary>${esc(e.title)} · ${e.features.length} feature${e.features.length===1?"":"s"}</summary>
       <p>${esc(e.outcome)} · ${esc(e.success)}</p>
       ${e.features.map(f=>`<details><summary>${esc(f.title)} · ${f.stories.length} stor${f.stories.length===1?"y":"ies"}</summary>
         <p>${esc(f.benefit)} · ${esc(f.acceptance)}</p>
-        ${f.stories.map(s=>`<details><summary>${esc(s.title)} <small>${esc(s.priority)} · ${effort(s)?effort(s)+" h":"Unestimated"} ${allocated.includes(s.id)?"· Selected":s.ready?"· Ready":refined?"· Blocked":""}</small></summary>
+        ${f.stories.map(s=>`<details><summary>${esc(s.title)} <small>${esc(s.priority)} · ${effort(s)?effort(s)+" h":"Unestimated"} ${allocated.includes(s.id)?"· Selected":s.ready?"· Ready":s.review?"· Blocked":refined?"· Unrefined":""}</small></summary>
           <p>${esc(s.story)}</p><p>${esc(s.acceptance)}</p>
           <p>Dependencies · ${esc(s.dependencies)}<br>Enablers · ${esc(s.enablers)}</p>
           <p>${esc(s.owner)} ${s.engineering?"· "+esc(s.engineering):""}</p>${s.review?`<p>PO · ${esc(s.review)}</p>`:""}</details>`).join("")}</details>`).join("")}</details>`).join("")}
@@ -90,10 +113,11 @@ async function loadInitiatives(){
       const card=button.closest("[data-item]"),item=items.find(i=>i.id===card.dataset.item);
       const action=button.dataset.initiative;
       if(action==="edit")return initiativeEditor(item);
-      const send=async message=>{
-        await piRequest("initiatives",{action,id:item.id,version:item.version,team:item.team,message});
+      const send=async (message,features)=>{
+        await piRequest("initiatives",{action,id:item.id,version:item.version,team:item.team,message,features});
         await loadInitiatives();
       };
+      if(action==="refine")return chooseRefinement(item,send);
       if(["discuss","revise"].includes(action))return initiativeDialog(button.textContent,`
         <label>${action==="discuss"?"What would you like to ask?":"What should the PO change?"}<textarea required name="message" rows="4" maxlength="1000"></textarea></label>
         <button class="pi-button">Send to PO</button>`,form=>send(form.get("message")));

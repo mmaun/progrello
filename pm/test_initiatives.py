@@ -69,9 +69,9 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.call('revise',message='Include print')['stage'],'Review')
         self.call('approve')
         self.ready=False
-        self.assertEqual(self.call('refine')['stage'],'Needs refinement')
+        self.assertEqual(self.call('refine',features=[self.item['epics'][0]['features'][0]['id']])['stage'],'Needs refinement')
         self.ready=True
-        self.assertEqual(self.call('refine')['stage'],'Ready for sprint')
+        self.assertEqual(self.call('refine',features=[self.item['epics'][0]['features'][0]['id']])['stage'],'Ready for sprint')
         self.assertEqual([c.args[0]['po_terminal']['role'] for c in self.ask.call_args_list[-2:]],['Engineer','PO'])
         p=i.overlay(self.data,self.portfolio)
         ids=[s['id'] for s in p['stories']]
@@ -114,7 +114,7 @@ class Workflow(unittest.TestCase):
     def test_rejection(self):
         self.call('generate')
         with self.assertRaises(ValueError):
-            self.call('refine')
+            self.call('refine',features=[self.item['epics'][0]['features'][0]['id']])
         self.call('reject')
         with self.assertRaises(ValueError):
             self.call('approve')
@@ -147,7 +147,7 @@ class Workflow(unittest.TestCase):
                 answer['estimates'][1]['hours']=None
             return answer
         self.ask.side_effect=partial
-        item=self.call('refine')
+        item=self.call('refine',features=[self.item['epics'][0]['features'][0]['id']])
         self.assertEqual(item['stage'],'Needs refinement')
         ids=[s['id'] for _,_,s in i.rows(item)]
         state=sp.load(self.data)
@@ -155,7 +155,7 @@ class Workflow(unittest.TestCase):
         with self.assertRaises(ValueError):
             i.select(state,'a',ids[1:])
         self.ask.side_effect=self.answer
-        self.assertEqual(self.call('refine')['stage'],'Ready for sprint')
+        self.assertEqual(self.call('refine',features=[self.item['epics'][0]['features'][0]['id']])['stage'],'Ready for sprint')
         self.assertEqual(len(self.ask.call_args_list[-2].args[1]['stories']),1)
 
     def test_unique_role_to_member(self):
@@ -165,3 +165,35 @@ class Workflow(unittest.TestCase):
             i.validate(proposal(),{'Member 1':'Engineer','Member 2':'Engineer'}, {})
         with self.assertRaises(ValueError):
             i.validate(proposal(),{'Member 1':'Designer'}, {})
+
+    def test_only_selected_feature_reaches_engineering_and_po(self):
+        answer=proposal()
+        features=answer['epics'][0]['features']
+        features.append(dict(features[0],title='Other feature',
+                             stories=[dict(features[0]['stories'].pop(),owner='Other')]))
+        self.team['named'].append(dict(name='Other',role='QA'))
+        self.config['engineering']['members']['Other']=dict(socket='fake')
+        self.ask.side_effect=lambda *_: answer
+        self.call('generate')
+        self.call('approve')
+        self.ask.side_effect=self.answer
+        self.ask.reset_mock()
+        selected,other=self.item['epics'][0]['features']
+        for ids in ([],['foreign'],[selected['id']]*2):
+            with self.assertRaises(ValueError):
+                self.call('refine',features=ids)
+        with self.assertRaises(ValueError):
+            self.call('refine')
+        self.ask.assert_not_called()
+        self.config['engineering']['members']['Other']['paused']=True
+        result=self.call('refine',features=[selected['id']])
+        self.assertEqual(result['stage'],'Needs refinement')
+        self.assertEqual(result['epics'][0]['features'][1],other)
+        self.assertEqual(self.ask.call_count,2)
+        for call in self.ask.call_args_list:
+            self.assertNotIn(other['stories'][0]['id'],str(call.args[1]))
+            self.assertNotIn('Other feature',str(call.args[1]))
+        self.assertEqual([s['id'] for s in i.overlay(self.data,self.portfolio)['stories']],
+                         [selected['stories'][0]['id']])
+        self.config['engineering']['members']['Other']['paused']=False
+        self.assertEqual(self.call('refine',features=[other['id']])['stage'],'Ready for sprint')

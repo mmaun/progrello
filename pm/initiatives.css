@@ -18,3 +18,7 @@
 .in-choice input{accent-color:var(--teal)}
 :is(.in-dialog,.in-card) [role=alert]:not(:empty){color:var(--amber);margin-top:12px}
 @media(max-width:550px){.in-card{padding:12px}.in-track{font-size:11px}.in-dialog .td-body{padding:15px}}
+.in-select{display:flex;flex-wrap:wrap;align-items:center;gap:10px;position:sticky;top:0;background:var(--bg2);padding:8px 0 14px;border-bottom:1px solid var(--line);margin-bottom:10px}
+.in-select output{flex:1 1 170px;color:var(--mut);font-size:12px}
+.in-dialog:has(.in-select) .td-head{position:static}
+.in-select button:disabled{opacity:.5}

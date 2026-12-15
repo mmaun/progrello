@@ -68,14 +68,35 @@ def checks(reply, key, stories):
     return found
 
 
+def refinement_scope(item, ids):
+    """Select pending stories only. Missing IDs must never mean the whole initiative."""
+    selected = pi.rows(ids,60)
+    require(selected and all(isinstance(k,str) for k in selected)
+            and len(set(selected))==len(selected), 'Choose one or more distinct features.')
+    scope = []
+    for epic in item['epics']:
+        features = []
+        for feature in epic['features']:
+            if feature['id'] in selected:
+                pending = [s for s in feature['stories'] if not s.get('ready')]
+                if pending:
+                    features.append(dict(feature,stories=pending))
+        if features:
+            scope.append(dict(epic,features=features))
+    require(sum(len(e['features']) for e in scope)==len(selected),
+            'Choose available features from this initiative.')
+    return scope
+
+
 def commission(config, item, context, action):
     import po_monitor
+    brief = item['brief']
     def ask(role, task, **fields):
         target = config['po_terminal'] if role is None else config['engineering']['members'].get(role)
         require(target and not target.get('paused'), 'Connect the assigned session first.')
         route = dict(target,role=role) if role else target
         return po_monitor.ask(dict(po_terminal=route), dict(team=item['team'],board='backlog-'+item['id'],
-            version=item['version'],task=task,brief=item['brief'],**fields))
+            version=item['version'],task=task,brief=brief,**fields))
 
     if action == 'discuss':
         reply = ask(None,'Answer the latest founder question about this backlog. Return JSON {answer} under 900 characters. No changes.',
@@ -83,10 +104,13 @@ def commission(config, item, context, action):
         return dict(messages=item['messages']+[dict(by='PO',text=pi.text(reply['answer']))])
     if action != 'refine':
         result = ask(None,DRAFT,context=context,previous=item.get('epics',[]),conversation=item['messages'])
-        return dict(validate(result,context['roster'],context['themes']),stage='Review')
+        return dict(validate(result,context['roster'],context['themes']),stage='Review',refinement=None)
 
     epics = deepcopy(item['epics'])
-    stories = [s for _,_,s in rows(dict(epics=epics)) if not s.get('ready')]
+    scope = refinement_scope(dict(epics=epics),context['features'])
+    titles = [f['title'] for e in scope for f in e['features']]
+    brief = 'Refine only the supplied stories for these features: '+', '.join(titles)
+    stories = [s for _,_,s in rows(dict(epics=scope))]
     for owner in dict.fromkeys(s['owner'] for s in stories):
         assigned = [s for s in stories if s['owner']==owner]
         estimates = checks(ask(owner,ESTIMATE,stories=assigned),'estimates',assigned)
@@ -95,13 +119,13 @@ def commission(config, item, context, action):
             hours = sp.hours(r['hours']) if r.get('hours') is not None else None
             story.update(estimate=hours,engineering=pi.text(r['note']),
                          confirmed=bool(hours and r.get('ready') is True and r.get('dependencies_confirmed') is True))
-    reply = ask(None,REVIEW,epics=epics)
-    reviewed = checks(reply,'checks',[s for _,_,s in rows(dict(epics=epics))])
+    reply = ask(None,REVIEW,epics=scope)
+    reviewed = checks(reply,'checks',stories)
     for story in stories:
         r = reviewed[story['id']]
         story.update(ready=story['confirmed'] and r.get('ready') is True,review=pi.text(r['note']))
-    return dict(epics=epics,summary=pi.text(reply['summary']),
-                stage='Ready for sprint' if all(s['ready'] for s in stories) else 'Needs refinement')
+    return dict(epics=epics,refinement=dict(features=titles,summary=pi.text(reply['summary'])),
+                stage='Ready for sprint' if all(s.get('ready') for _,_,s in rows(dict(epics=epics))) else 'Needs refinement')
 
 
 def allocated(state, exclude=None):
@@ -149,8 +173,9 @@ def overlay(data, portfolio):
             if not any(s.get('ready') for f in e['features'] for s in f['stories']):
                 continue
             team['active_epics'].append(e['id'])
-            portfolio['epics'].append(dict(e,features=[f['id'] for f in e['features']]))
-            for f in e['features']:
+            ready_features = [f for f in e['features'] if any(s.get('ready') for s in f['stories'])]
+            portfolio['epics'].append(dict(e,features=[f['id'] for f in ready_features]))
+            for f in ready_features:
                 portfolio['features'].append(dict(f,epic=e['id'],desc=f['benefit'],stories=[s['id'] for s in f['stories'] if s.get('ready')]))
                 for s in f['stories']:
                     if not s.get('ready'):
@@ -227,7 +252,9 @@ def api(server,data,portfolio,body):
             if action in ('revise','discuss'):
                 item['messages'].append(dict(by='You',text=pi.text(body['message']),action=action))
             if action=='refine':
-                require(all(s['owner'] in roster for _,_,s in rows(item) if not s.get('ready')),'Ask the PO to revise missing assignments.')
+                context['features'] = body.get('features',[])
+                scope = refinement_scope(item,context['features'])
+                require(all(s['owner'] in roster for _,_,s in rows(dict(epics=scope))),'Ask the PO to revise missing assignments.')
             item['busy']=action
             pi.save_json(data,sp.FILE,state)
             future = dispatcher.pool.submit(commission,deepcopy(config),deepcopy(item),context,action)

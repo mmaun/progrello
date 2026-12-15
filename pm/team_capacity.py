@@ -18,13 +18,15 @@ def roster(team,config):
 
 def snapshot(brief,board):
     plan=board or brief.get('draft') or {}
-    window=dict(id=board['start'],end=board['end']) if board else plan.get('window')
+    window=dict(id=board.get('work_start',board['start']),end=board['end']) if board else plan.get('window')
     stories=[dict(index=i,title=r['title'],owner=r.get('owner'),hours=r.get('hours'))
              for i,r in enumerate(plan.get('stories',[])) if r.get('status')!='Deferred']
     return window,stories
 
 def key(brief,board):
     window,stories=snapshot(brief,board)
+    if window and 'calendar_start' in window:
+        window={k:v for k,v in window.items() if k!='calendar_start'}
     return alignment.digest([brief['team'],brief['id'],window,[(x['index'],x['title']) for x in stories]])
 
 def events(brief,board):

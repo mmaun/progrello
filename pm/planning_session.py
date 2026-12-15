@@ -72,6 +72,14 @@ def change(handler,state,team,runs,body,brief):
         brief['managed']=True
         server.next_tick=0
         return
+    if action=='start_planning' and last.get('state')=='blocked' and not board and not brief.get('saved_update'):
+        waiting=[r for k,r in getattr(dispatch,'records',{}).items() if k.startswith(last['id']+':')]
+        if waiting and all(r.get('problem')=='Terminal busy' and not r.get('task') for r in waiting):
+            for r in waiting:
+                r.update(offline=False,next=0)
+            transition(brief,'running','Rechecking terminal availability')
+            server.next_tick=0
+            return
     if action=='resume_planning':
         sp.require(last.get('state')=='paused','No paused session.')
         transition(brief,'running','Resuming team review')

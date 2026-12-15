@@ -39,12 +39,12 @@ def bounded(items, limit):
     return pi.rows(items, limit)
 
 
-def windows(calendar, team):
+def windows(calendar, team, include_past=False):
     today = datetime.now(ZoneInfo('Europe/London')).date().isoformat()
     options = {}
     for e in calendar['events']:
         if (e.get('programme') == team and e['type'] == 'sprint-planning'
-                and e.get('sprint_end','') >= today and e.get('sprint_start')):
+                and e.get('sprint_end') and (include_past or e['sprint_end'] >= today) and e.get('sprint_start')):
             options[e['sprint_start']] = dict(id=e['sprint_start'], end=e['sprint_end'], name=e['sprint'])
     return sorted(options.values(), key=lambda w:w['id'])
 
@@ -139,7 +139,9 @@ def scoped(context,brief):
     start=brief.get('requested_start')
     if not start:
         return context
-    windows=[dict(w,id=start) for w in context['windows'] if w['id']<=start<=w['end']]
+    fixed=brief.get('sprint')
+    windows=[dict(w,id=start,calendar_start=w.get('calendar_start',w['id'])) for w in context['windows'] if w['id']<=start<=w['end']
+             and (not fixed or (fixed['id']==w['id'] and fixed['end']==w['end']))]
     require(len(windows)==1,'Choose a date in one open sprint.')
     return dict(context,windows=windows)
 
@@ -194,7 +196,7 @@ def brief_reply(state, team, owner, body, context):
         used = {s['id'] for b in state['boards'] if b['team']==key for s in b['stories']
                 if s.get('status')!='Deferred'
                 and (s.get('status')=='Done' or b['end']>=window['id'])}
-        board = dict(id=uid(), team=key, start=window['id'], end=window['end'], name=window['name'],
+        board = dict(id=uid(), team=key, start=window.get('calendar_start',window['id']), work_start=window['id'], end=window['end'], name=window['name'],
                      brief_id=brief['id'], reviewed=pi.text(body['reviewed'],2000), stories=[],
                      activity=[], version=0, plan=None, prompt=brief['prompt'])
         work = []
@@ -245,7 +247,7 @@ def day(value):
 def commit(board, body, owner):
     require(not board['plan'], 'Plan already recorded.')
     capacity = {}
-    days = (date.fromisoformat(board['end'])-date.fromisoformat(board['start'])).days+1
+    days = (date.fromisoformat(board['end'])-date.fromisoformat(board.get('work_start',board['start']))).days+1
     for row in bounded(body['members'], 60):
         name = pi.text(row['name'],100)
         require(name.casefold() not in {k.casefold() for k in capacity}, 'Duplicate team member.')
@@ -267,7 +269,7 @@ def commit(board, body, owner):
         member['assigned'] += effort
         require(member['assigned'] <= member['available'], 'Over capacity: '+name)
         start, end = day(row['start']), day(row['end'])
-        require(board['start'] <= start <= end <= board['end'], 'Check story dates against sprint.')
+        require(board.get('work_start',board['start']) <= start <= end <= board['end'], 'Check story dates against sprint.')
         for i in range((date.fromisoformat(end)-date.fromisoformat(start)).days+1):
             slot = (name, date.fromisoformat(start).toordinal()+i)
             allocations[slot] = allocations.get(slot,0)+effort/((date.fromisoformat(end)-date.fromisoformat(start)).days+1)
@@ -443,6 +445,29 @@ def founder_review(state, key, body, portfolio=None, runs=(), calendar=None):
     history(board,'Founder','Sprint kicked off')
 
 
+def planning_windows(team,state):
+    import build
+    today=datetime.now(ZoneInfo('Europe/London')).date().isoformat()
+    booked=[b for b in state['boards'] if b['team']==team]
+    result=[]
+    for w in windows(build.calendar_schedule({team}),team,include_past=True):
+        past=w['end']<today
+        if not past and any(b['start']<=w['end'] and b['end']>=w['id'] for b in booked):
+            continue
+        kind='Past' if past else 'Current' if w['id']<=today else 'Upcoming'
+        result.append(dict(w,kind=kind,work_start=None if past else max(today,w['id'])))
+    return [w for w in result if w['kind']!='Past']+[w for w in reversed(result) if w['kind']=='Past']
+
+
+def choose_window(team,state,body):
+    require('requested_start' not in body,'Refresh Sprints and select a scheduled sprint.')
+    options=planning_windows(team,state)
+    selected=find(options,body.get('sprint'))
+    require((selected['kind']=='Past')==(body['action']=='retrospective'),
+            'Past sprints are for retrospective planning only.')
+    return selected
+
+
 def manager(handler, data, runs, body):
     portfolio=handler.portfolio()
     team = pi.model_team(portfolio, body['team'])
@@ -450,6 +475,16 @@ def manager(handler, data, runs, body):
     state = load(data)
     action = body.get('action')
     extra = {}
+    if action=='planning_windows':
+        import team_capacity
+        options=planning_windows(key,state)
+        dispatch=getattr(getattr(handler,'server',None),'dispatcher',None)
+        policy=dispatch.service.get('agents',{}).get(key,{}).get('engineering',{}).get('policy',{}) if dispatch else {}
+        daily=policy.get('hours_per_day')
+        if daily:
+            for w in options:
+                w['ceiling']=team_capacity.window_budget(w['id'],w['end'],pi.now(),daily)['ceiling']
+        return dict(windows=options)
     calendar={}
     if any(b.get('phase')=='review' and b['team']==key for b in state['boards']):
         import build
@@ -546,6 +581,13 @@ def manager(handler, data, runs, body):
         founder_message(state,brief,note)
         brief['planning'].update(review_note=note,prior_decisions=previous)
         pi.save_json(data,FILE,state)
+    elif action=='retrospective':
+        import initiatives
+        window=choose_window(key,state,body)
+        stories=initiatives.select(state,key,body['stories'])
+        plans=state.setdefault('retrospectives',{}).setdefault(key,{})
+        plans[uid()]=dict(window=window,stories=stories,recorded=pi.now())
+        pi.save_json(data,FILE,state)
     elif action in sessions.ACTIONS:
         brief=find(state.get('briefs',[]),body['brief_id'])
         sessions.change(handler,state,team,runs,body,brief)
@@ -568,7 +610,10 @@ def manager(handler, data, runs, body):
                 'This brief is already in the team’s PO inbox.')
         briefs.insert(0, dict(id=uid(), team=key, brief=brief, created=pi.now(), version=0,managed=bool(getattr(getattr(handler,'server',None),'dispatcher',None)),
                               prompt=prompts.load(data)['sprint-planning']['prompt']))
-        if body.get('requested_start'):
+        if scope:
+            selected=choose_window(key,state,body)
+            briefs[0].update(sprint=selected,requested_start=selected['work_start'])
+        elif body.get('requested_start'):
             import build
             requested=day(body['requested_start'])
             require(requested>=datetime.now(ZoneInfo('Europe/London')).date().isoformat(),'Choose today or a future start date.')
@@ -602,6 +647,21 @@ def manager(handler, data, runs, body):
         raise ValueError('Unknown sprint action.')
     import blockers
     result=dict(**view(state,team,runs),**extra)
+    result['retrospectives']=list(state.get('retrospectives',{}).get(key,{}).values())
+    # Legacy active briefs used the first workday as the window key.
+    # Keep their delivery references stable and show the calendar period in the UI.
+    if any(b.get('backlog_scope') for b in result['briefs']):
+        import build
+        periods=windows(calendar or build.calendar_schedule({key}),key,include_past=True)
+        for b in result['briefs']:
+            if not b.get('backlog_scope'):continue
+            board=next((x for x in result['boards'] if x.get('brief_id')==b['id']),None)
+            window=board or b.get('draft',{}).get('window')
+            if not window:continue
+            fixed=b.get('sprint') or next((w for w in periods if w['end']==window['end'] and w['name']==window['name']),None)
+            if fixed:
+                window['calendar_start']=fixed['id']
+                window['work_start']=b.get('requested_start') or fixed['id']
     names={t['id']:t['name'] for t in portfolio['teams']}
     result['programme_board']=[dict(row,team_name=names[b['team']]) for b in state['boards']
         if b['team'] in names for row in blockers.programme_lane(b,portfolio)]

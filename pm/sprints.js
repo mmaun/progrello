@@ -374,7 +374,8 @@ function sprintWorkspace(team,requested){
   const backlogLink=(id,label)=>scopeTitles.has(id)?`<a href="#/backlog">${esc(label)}</a>`:routeLink("story",id,label);
   const base="#/sprints/"+team.id;
   const dateLabel=d=>new Date(d+"T12:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});
-  const range=b=>esc(b.name)+" · "+dateLabel(b.start||b.id)+" – "+dateLabel(b.end);
+  const range=b=>esc(b.name)+" · "+dateLabel(b.calendar_start||b.start||b.id)+" – "+dateLabel(b.end)+
+    (b.work_start&&b.work_start>b.calendar_start?" · Capacity from "+dateLabel(b.work_start):"");
   const states=["To do","In progress","Blocked","In review","Done"];
   const bar=(n,total)=>`<progress max="${total||1}" value="${n}"></progress>`;
   const sum=(arr,k)=>arr.reduce((a,b)=>a+b[k],0);
@@ -865,6 +866,9 @@ function sprintWorkspace(team,requested){
         return `<details class="spbox other-sprint"><summary>${sprint?range(sprint):"Other request"}</summary>${proposal(brief)}</details>`;
       }).join("")}
 
+      ${(data.retrospectives||[]).map(r=>`<details class="spbox"><summary>Retrospective · ${range(r.window)} · ${r.stories.length} stor${r.stories.length===1?"y":"ies"} · ${sum(r.stories,"estimate")} h</summary>
+        <p class="mut">Planning scenario · no remaining capacity or delivery commitment</p>
+        ${r.stories.map(s=>`<p>${esc(s.title)} · ${s.estimate} h</p>`).join("")}</details>`).join("")}
       ${data.programme_board?.length?`<details class="spbox"><summary>Programme planning board · ${data.programme_board.length} stories</summary>
         ${[...data.programme_board].sort((a,b)=>a.start.localeCompare(b.start)).map(r=>`<details class="scope-group">
           <summary>${esc(r.team_name)} · ${esc(r.title)} ${chip(r.coordinated?"Coordinated":"Open",r.coordinated?"teal":"amber")}</summary>

@@ -139,6 +139,14 @@ async function loadInitiatives(){
   }catch(e){root.textContent=e.message}
 }
 
+async function sprintDates(team){
+  const {windows}=await piRequest("sprints",{team:team.id,action:"planning_windows"});
+  if(!windows.length)throw Error("No configured sprints.");
+  const label=d=>new Date(d+"T12:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});
+  return `<label>Sprint<select required name="sprint">${windows.map(w=>`<option value="${esc(w.id)}" data-kind="${esc(w.kind)}" data-hours="${esc(w.ceiling??"")}" data-work="${esc(w.work_start?label(w.work_start):"")}">${esc(w.name)} · ${label(w.id).slice(0,-5)} – ${label(w.end)}</option>`).join("")}</select></label>
+    <p class="mut" data-period></p>`;
+}
+
 async function chooseReady(team){
   let data;
   try{data=await piRequest("initiatives")}catch(e){$("#spError").textContent=e.message;return}
@@ -150,16 +158,26 @@ async function chooseReady(team){
     d.querySelector("a").onclick=()=>d.close();
     return;
   }
-  const dialog=initiativeDialog("Plan · "+team.name,`${groups.map(g=>`<h3>${esc(g.title)}</h3>${g.stories.map(s=>`
+  let dates;
+  try{dates=await sprintDates(team)}catch(e){$("#spError").textContent=e.message;return}
+  const dialog=initiativeDialog("Plan · "+team.name,`${dates}${groups.map(g=>`<h3>${esc(g.title)}</h3>${g.stories.map(s=>`
     <label class="in-choice"><input type="checkbox" name="story" value="${esc(s.id)}" data-hours="${s.estimate}">
       <span>${esc(s.title)}<small>${esc(s.owner)} · ${esc(s.priority)}</small></span>${s.estimate} h</label>`).join("")}`).join("")}
-    <label>Optional start date<input name="requested_start" type="date"></label>
     <div class="td-actions"><output>0 selected</output><button disabled class="pi-button">Kick off sprint planning</button></div>`,
     async form=>{
-      await piRequest("sprints",{team:team.id,action:"plan_ready",stories:form.getAll("story"),requested_start:form.get("requested_start")});
+      await piRequest("sprints",{team:team.id,action:period().dataset.kind==="Past"?"retrospective":"plan_ready",stories:form.getAll("story"),sprint:form.get("sprint")});
       render();
     });
+  const period=()=>dialog.querySelector("select[name=sprint]").selectedOptions[0];
+  const refreshPeriod=()=>{
+    const {kind,work,hours}=period().dataset;
+    dialog.querySelector("[data-period]").textContent=kind==="Past"?"Retrospective only · zero remaining capacity. Save a local scenario without reserving work or contacting the team.":kind==="Current"?"Current · capacity from "+work+" · remaining time only":"Upcoming · full window, subject to team availability";
+    if(hours&&kind!=="Past")dialog.querySelector("[data-period]").textContent+=" · Up to "+Math.floor(Number(hours))+" h per session before commitments";
+    dialog.querySelector("form button.pi-button:not([type=button])").textContent=kind==="Past"?"Save retrospective":"Kick off sprint planning";
+  };
+  refreshPeriod();
   dialog.onchange=()=>{
+    refreshPeriod();
     const checked=[...dialog.querySelectorAll("input:checked")];
     dialog.querySelector("output").textContent=checked.length+" selected · "+checked.reduce((n,s)=>n+Number(s.dataset.hours),0)+" h";
     dialog.querySelector("form button.pi-button:not([type=button])").disabled=!checked.length;

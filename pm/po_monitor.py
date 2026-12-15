@@ -249,6 +249,9 @@ def prepare(team, event, runs, state, context):
         inbox = sprints.inbox(state,team,owner,context)
         brief = sprints.find(inbox['briefs'],event['id'])
         context=sprints.scoped(context,brief)
+        if brief.get('requested_start'):
+            inbox['brief_instructions'] += (' The sprint calendar dates are fixed. Use context.windows for remaining work dates and the start key in your reply. This overrides '
+                'any next-sprint defaults. Return sprint_draft first to recalculate team availability.')
         if brief.get('backlog_scope'):
             inbox['brief_instructions']+=(' Limit work to brief.backlog_scope. Include every selected story once, '
                 'use id as existing_id and copy title, acceptance, epic and feature verbatim. '
@@ -719,6 +722,13 @@ class Dispatcher:
                                 cycle=execution.locate(state,team['id'],event)[1]
                                 cycle.update(phase='waiting',summary=problem,updated=pi.now())
                                 pi.save_json(data,sprints.FILE,state)
+                                continue
+                            if problem=='Terminal busy' and session_brief:
+                                # Nothing sent yet. Preserve the request and check the same pinned terminal later.
+                                self.records[eid]=dict(record,offline=False,problem=problem,next=time.time()+20)
+                                session_brief['planning']['message']='Waiting for '+assigned+' to finish its current turn'
+                                pi.save_json(data,sprints.FILE,state)
+                                pi.save_json(PRIVATE,'delivery.json',self.records)
                                 continue
                             if problem:
                                 self.records[eid]=dict(offline=not policy_hold,authority=policy_hold,problem=problem,next=time.time()+20)

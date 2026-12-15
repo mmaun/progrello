@@ -82,7 +82,9 @@ class Workflow(unittest.TestCase):
                 i.select(state,team,selection)
         handler=SimpleNamespace(portfolio=lambda:p,server=self.server)
         runs=[dict(team='a',id='r',created='now',people=[dict(name='PO',role='Product Owner',token_hash='mock')])]
-        sp.manager(handler,self.data,runs,dict(team='a',action='plan_ready',stories=ids[:1]))
+        with patch.object(sp,'planning_windows',return_value=[dict(id='2099-01-01',end='2099-01-14',kind='Upcoming',work_start='2099-01-01')]):
+            sp.manager(handler,self.data,runs,dict(team='a',action='plan_ready',stories=ids[:1],sprint='2099-01-01'))
+        self.assertEqual(sp.load(self.data)['briefs'][0]['requested_start'],'2099-01-01')
         state=sp.load(self.data)
         b=state['briefs'][0]
         self.assertTrue(sp.sessions.running(b))
@@ -282,3 +284,33 @@ class Workflow(unittest.TestCase):
         sleep.assert_called_once_with(2)
         self.assertEqual(self.ask.call_count,2)
         self.assertEqual(item['error'],'No confirmed live dispatch')
+
+    def test_fixed_sprint_periods(self):
+        from datetime import datetime,timedelta
+        from zoneinfo import ZoneInfo
+        import team_capacity
+        today=datetime.now(ZoneInfo('Europe/London')).date()
+        def event(n):
+            start=today+timedelta(days=14*n-7)
+            return dict(type='sprint-planning',programme='a',sprint='Sprint',sprint_start=str(start),
+                        sprint_end=str(start+timedelta(days=13)))
+        with patch('build.calendar_schedule',return_value=dict(events=[event(i) for i in (-1,0,1)])):
+            state=sp.load(self.data)
+            current,future,past=sp.planning_windows('a',state)
+            self.assertEqual(current['id'],event(0)['sprint_start'])
+            self.assertEqual(current['work_start'],str(today))
+            self.assertEqual(future['work_start'],future['id'])
+            self.assertIsNone(past['work_start'])
+            self.assertEqual(team_capacity.window_budget(current['id'],current['end'],str(today)+'T00:00:00+00:00',16)['ceiling'],112)
+            for value in [str(today),past['id']]:
+                with self.assertRaises(ValueError):
+                    sp.choose_window('a',state,dict(sprint=value,action='plan_ready'))
+            self.call('generate')
+            self.call('approve')
+            self.call('refine',features=[self.item['epics'][0]['features'][0]['id']])
+            ids=[s['id'] for _,_,s in i.rows(self.item)]
+            self.ask.reset_mock()
+            sp.manager(SimpleNamespace(portfolio=lambda:self.portfolio,server=self.server),self.data,[],
+                       dict(team='a',action='retrospective',sprint=past['id'],stories=ids))
+            self.ask.assert_not_called()
+            self.assertFalse(i.allocated(sp.load(self.data)))

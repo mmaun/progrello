@@ -123,7 +123,7 @@ function sprintFeed(b,brief,standups=[]){
     if(c.summary)add(id,c.updated||c.at,"PO",c.summary,"Work plan",lines(c.next,c.decision));
   }
   for(const [i,r] of (b.activity||[]).entries()){
-    if(/ → (To do|In progress|In review|Done|Blocked)\b/.test(r.event)){
+    if(/ → (To do|In progress|In review|Done|Deployed to DEV|Deployed to PRD|Blocked)\b/.test(r.event)){
       add("story"+i,r.time,r.actor,r.event,"Story update");
     }
   }
@@ -142,7 +142,7 @@ function sprintHeadline(items,stories,today){
   let line=status?.text.trim().split(/\n|(?<=[.!?])\s/)[0]||"";
   if(line.length>110)line=line.split(/:\s|;\s/)[0];
   if(!line||line.length>110)line="";
-  return {text:line||[scope.filter(s=>s.status==="Done").length+" of "+scope.length+" stories done",active.length+" in progress",blocked.length+" blocked"].join(" · "),
+  return {text:line||[sprintScopeStats(scope).done+" of "+scope.length+" stories done",active.length+" in progress",blocked.length+" blocked"].join(" · "),
     at:line?status.at:null,focus:focus.slice(0,2).map(s=>s.title).join(" · ")+(focus.length>2?" +"+(focus.length-2):""),
     label:active.length?"In progress":"Planned today"};
 }
@@ -161,10 +161,12 @@ function sprintScopeModel(stories){
   const featureCount=[...groups.values()].reduce((n,g)=>n+g.features.size,0);
   return {groups,deferred,committed,featureCount};
 }
+const deploymentStates=["Deployed to DEV","Deployed to PRD"];
+const completedStates=["Done",...deploymentStates];
 function sprintScopeStats(rows){
   const counts=new Map();
   for(const row of rows)counts.set(row.status,(counts.get(row.status)||0)+1);
-  const done=counts.get("Done")||0;
+  const done=completedStates.reduce((total,state)=>total+(counts.get(state)||0),0);
   return {counts,done,percent:rows.length?Math.floor(done*100/rows.length):null,
     hours:rows.length&&rows.every(s=>Number.isFinite(s.hours))?rows.reduce((n,s)=>n+s.hours,0):null};
 }
@@ -439,7 +441,7 @@ function sprintWorkspace(team,requested){
   const dateLabel=d=>new Date(d+"T12:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});
   const range=b=>esc(b.name)+" · "+dateLabel(b.calendar_start||b.start||b.id)+" – "+dateLabel(b.end)+
     (b.work_start&&b.work_start>b.calendar_start?" · Capacity from "+dateLabel(b.work_start):"");
-  const states=["To do","In progress","Blocked","In review","Done"];
+  const states=["To do","In progress","Blocked","In review",...completedStates];
   const bar=(n,total)=>`<progress max="${total||1}" value="${n}"></progress>`;
   const sum=(arr,k)=>arr.reduce((a,b)=>a+b[k],0);
   const btn=(label,action,secondary=false)=>`<button class="pi-button ${secondary?"pi-secondary":""}" name="action" value="${action}">${label}</button>`;
@@ -1046,7 +1048,7 @@ function sprintWorkspace(team,requested){
     ${s.existing_id?`<p class="mut">Existing story · ${esc(s.existing_id)}</p>`:""}<p>${b.holds?.length?"#"+b.stories.indexOf(s)+" · ":""}${display(readable(s.acceptance))}</p>${s.approach?`<p>${display(readable(s.approach))}</p>`:""}
     ${s.owner?`<form data-sp><input type="hidden" name="board" value="${b.id}"><input type="hidden" name="story" value="${s.id}">
     <label>Status<select name="status">${states.map(t=>`<option ${s.status===t?"selected":""}>${t}</option>`).join("")}</select></label>
-    <label>Note · required for blocked or done<textarea name="note" maxlength="1000" rows="3" placeholder="Blocker or evidence"></textarea></label>
+    <label>Evidence · required for blocked, done or deployed<textarea name="note" maxlength="1000" rows="3" placeholder="Blocker, test or release reference"></textarea></label>
     ${btn("Update","sprint_update")}</form>`:""}</details>`;
   }
   function autonomyPanel(b){
@@ -1204,7 +1206,7 @@ function sprintWorkspace(team,requested){
   }
   function sprintScope(b){
     const {groups,deferred,committed,featureCount}=sprintScopeModel(b.stories);
-    const labels=["Done","In review","In progress","To do","Blocked"];
+    const labels=["Done","In review","In progress","To do","Blocked",...deploymentStates];
     const number=(n,label)=>n+" "+label+(n===1?"":"s");
     const name=(v,fallback)=>scopeTitles.get(v)||String(v||"").replace(/^(?:EP|FT|ST)-[\w-]+\s*(?:[·:–—-]\s*)?/i,"").trim()||readable(v)||fallback;
     const key=(...parts)=>esc(JSON.stringify(["scope",b.id,...parts]));
@@ -1249,7 +1251,7 @@ function sprintWorkspace(team,requested){
     const plan=b.plan, members=Object.entries(plan?.members||{}), rows=Object.values(plan?.members||{});
     const group=status=>b.stories.filter(s=>s.status===status);
 
-    const lane=t=>`<section class="splane"><div>${chip(t+"  "+group(t).length,hc(t==="Blocked"?"Off track":t==="Done"?"Delivered":t==="In progress"?"At risk":"Unknown"))}</div>${group(t).map(s=>card(s,b)).join("")}</section>`;
+    const lane=t=>`<section class="splane" data-lane="${esc(t)}"><div>${chip(t+"  "+group(t).length,hc(t==="Blocked"?"Off track":completedStates.includes(t)?"Delivered":t==="In progress"?"At risk":"Unknown"))}</div>${group(t).map(s=>card(s,b)).join("")}</section>`;
     if(!b.execution||!plan)return `<section class="spbox"><small>${range(b)}</small><h2>${display(plan?.goal||"Sprint planning")}</h2><p>${display(b.waiting||plan?.success||"Waiting for PO")}</p></section>${plan?sprintScope(b):""}<div class="${plan?"splanes":"spproposed"}">${(plan?states:["Proposed"]).map(lane).join("")}</div>`;
     const brief=data.briefs.find(f=>f.id===b.brief_id);
     const feed=sprintFeed(b,brief,data.standups||[]);

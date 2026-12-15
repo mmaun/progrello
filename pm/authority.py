@@ -263,7 +263,7 @@ def gate(data,b,event,payload,reference):
             elif level!='deny' and key=='implement':
                 level='once'
         if level=='conditional' and key in ('route','check'):
-            if not any(s.get('owner')==member and s.get('status') not in ('Deferred','Blocked','Done') and
+            if not any(s.get('owner')==member and s.get('status') not in sprints.COMPLETED + ('Deferred','Blocked') and
                        s.get('start') and s.get('end') and s['start']<=today()<=s['end'] for s in b['stories']):
                 level='ask'
         note=payload.get('message') or payload.get('assignment',{}).get('instruction') or payload.get('instruction') or 'Collect team update'

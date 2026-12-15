@@ -225,7 +225,7 @@ def accept(state,team,event,answer,runs):
         for key,s in own.items():
             item=updates[key]
             status=item['status']
-            if (not item['acknowledged'] or status in ('Done','To do',s['status']) or s['status']=='Done'
+            if (not item['acknowledged'] or status in ('Done','To do',s['status']) or s['status'] in sprints.COMPLETED
                     or (s.get('updated') or '')>=r['at']):continue
             if status!='Blocked' and (s['status']=='Blocked' or s['start']>max(r['date'],datetime.now(LONDON).date().isoformat())
                     or len(item['artifact'].strip())<60 or s['status']=='In review'):continue

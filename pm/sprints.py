@@ -12,7 +12,9 @@ import sprint_readiness as readiness
 import prompt_repository as prompts
 
 FILE = 'sprints.json'
-STATES = ('To do', 'In progress', 'Blocked', 'In review', 'Done')
+DEPLOYED = ('Deployed to DEV', 'Deployed to PRD')
+COMPLETED = ('Done',) + DEPLOYED
+STATES = ('To do', 'In progress', 'Blocked', 'In review') + COMPLETED
 
 
 def load(data):
@@ -195,7 +197,7 @@ def brief_reply(state, team, owner, body, context):
         existing.update(s['id'] for b in state['boards'] if b['team']==key for s in b['stories'])
         used = {s['id'] for b in state['boards'] if b['team']==key for s in b['stories']
                 if s.get('status')!='Deferred'
-                and (s.get('status')=='Done' or b['end']>=window['id'])}
+                and (s.get('status') in COMPLETED or b['end']>=window['id'])}
         board = dict(id=uid(), team=key, start=window.get('calendar_start',window['id']), work_start=window['id'], end=window['end'], name=window['name'],
                      brief_id=brief['id'], reviewed=pi.text(body['reviewed'],2000), stories=[],
                      activity=[], version=0, plan=None, prompt=brief['prompt'])
@@ -288,6 +290,8 @@ def progress(board, body, actor):
     story = find(board['stories'],body['story'])
     status = body['status']
     require(board['plan'] and story['status']!='Deferred' and status in STATES,'Choose a planned story and valid status.')
+    if status in DEPLOYED:
+        require(bool(str(body.get('note') or '').strip()),'Add deployment evidence such as a release or build reference.')
     if status in ('Blocked','Done'):
         require(isinstance(body.get('note'),str) and body['note'].strip(),'Add a blocker or completion evidence.')
     note = pi.text(body.get('note')) if status in ('Blocked','Done') or body.get('note') else ''
@@ -358,7 +362,7 @@ def inbox(state,team,owner,context=None):
                   work=[dict(id='story id',owner='participant',hours='integer',start='YYYY-MM-DD',end='YYYY-MM-DD',approach='tasks'),
                         dict(id='other story id',defer='reason if excluded')]),
         update=dict(action='sprint_update',board='board id',version='current integer',story='story id',status=list(STATES),
-                    note='blocker or completion evidence required for Blocked or Done'))
+                    note='Evidence required for Blocked, Done and deployment records. Only report confirmed deployments with a reference. Recording status never authorises deployment.'))
 
 
 APPROVALS = ('goal','scope','capacity')

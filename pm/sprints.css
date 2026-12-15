@@ -14,8 +14,15 @@
 .spfeature select{width:auto;max-width:100%;margin:0}
 .spfeature>div{min-width:0}
 .sp progress{display:block;width:100%;height:8px;accent-color:var(--teal);margin:8px 0}
-.splanes{grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
-.splane{min-height:145px;padding:10px}
+.splanes{grid-template-columns:repeat(7,minmax(154px,1fr));gap:8px;overflow-x:auto;padding-bottom:8px}
+.splane{min-height:145px;padding:10px;overflow-wrap:anywhere}
+.splane[data-lane="Deployed to DEV"]{border-top:3px solid #60a5fa}
+.splane[data-lane="Deployed to PRD"]{border-top:3px solid var(--teal)}
+.ss-5{background:#60a5fa}.ss-6{background:#22c55e}
+.splanes .spcard:not([open]) summary p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.splanes .spcard{padding:9px}
+.splanes .splane{padding:8px}
+.splanes .spcard select{min-width:0;padding-inline:4px;font-size:12px}
 .spproposed .splane{grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr))}
 .spproposed .splane>div{grid-column:1/-1}
 .spcard{background:var(--panel2);padding:12px;border:0;border-radius:6px}

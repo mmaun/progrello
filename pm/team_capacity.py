@@ -1,6 +1,7 @@
 """Consult named, enrolled Teams members before the PO allocates sprint work."""
 from datetime import date
 import alignment
+import sprints
 import pi_planning as pi
 
 def roster(team,config):
@@ -45,7 +46,7 @@ def job(brief,board,name,policy,state):
     assigned=[i for i in items if i['owner']==name]
     other=[dict(title=s['title'],hours=s.get('hours')) for b in state['boards']
            if b['team']==brief['team'] and b is not board and b['start']<=window['end'] and b['end']>=window['id']
-           for s in b['stories'] if s.get('owner')==name and s['status'] not in ('Done','Deferred')]
+           for s in b['stories'] if s.get('owner')==name and s['status'] not in sprints.COMPLETED + ('Deferred',)]
     return dict(operation='estimate',team=brief['team'],member=name,role=person['role'],window=window,
                 policy=dict(target_hours_per_session=policy.get('target_hours_per_session'),hours_per_day=min(policy.get('hours_per_day',24),policy.get('limits',{}).get(name,24))),
                 capacity_window=window_budget(window['id'],window['end'],q['started'],min(24,policy.get('hours_per_day',24),policy.get('limits',{}).get(name,24))),
@@ -252,7 +253,7 @@ def history(state,team,name,before):
         stories=[s for s in b['stories'] if s.get('owner')==name and s.get('status')!='Deferred']
         if not stories or not all(isinstance(s.get('hours'),(float,int)) for s in stories):continue
         rows.append(dict(end=b['end'],days=(date.fromisoformat(b['end'])-date.fromisoformat(b['start'])).days+1,
-                         delivered=sum(s['hours'] for s in stories if s['status']=='Done')))
+                         delivered=sum(s['hours'] for s in stories if s['status'] in sprints.COMPLETED)))
         if len(rows)==3:break
     return rows
 

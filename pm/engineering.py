@@ -38,7 +38,7 @@ def job(brief,name,state):
                 stories=[dict(row,index=i) for i,row in enumerate(draft['stories']) if est['owners'][i]==name and str(i) not in est.get('deferred',{})],
                 commitments=[{k:row.get(k) for k in ('title','hours','start','end','status')}
                   for b in state['boards'] if b['team']==brief['team'] and b['end']>=draft['window']['id']
-                  for row in b['stories'] if row.get('owner')==name and row['status'] not in ('Done','Deferred')])
+                  for row in b['stories'] if row.get('owner')==name and row['status'] not in s.COMPLETED + ('Deferred',)])
 
 def explanation(value):
     import json

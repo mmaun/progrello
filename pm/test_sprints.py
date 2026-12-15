@@ -89,14 +89,17 @@ class Sprints(unittest.TestCase):
         b=self.send(self.plan)['boards'][0]
         self.assertEqual(b['plan']['members']['A']['assigned'],8)
         self.assertEqual(b['stories'][1]['status'],'Deferred')
-        for status in ['In progress','Blocked','In review','Done']:
+        for status in ['In progress','Blocked','In review','Done','Deployed to DEV','Deployed to PRD']:
             update=dict(action='sprint_update',board=self.board,version=b['version'],
                         story=b['stories'][0]['id'],status=status)
-            if status in ('Blocked','Done'):
+            if status in ('Blocked','Done','Deployed to DEV','Deployed to PRD'):
                 with self.assertRaises(ValueError):
                     self.send(update)
             b=self.send(dict(update,note='Test evidence'))['boards'][0]
             self.assertEqual(b['stories'][0]['status'],status)
+            counts=list(b['daily'].values())[-1]
+            self.assertEqual(counts[status],1)
+            self.assertEqual(sum(counts.values()),1)
 
     def test_founder_brief_to_po_plan(self):
         portfolio = dict(teams=[self.team],epics=[dict(id='EP',title='Library')],

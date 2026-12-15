@@ -1,0 +1,110 @@
+{
+  "_note": "Local programme event schedule. Add one entry per dated occurrence. Required fields: title, type (one of the keys in types), start (YYYY-MM-DD). Optional: end (inclusive, YYYY-MM-DD), status (planned, tentative or actual; defaults to planned), programme (team ID from taxonomy.json; omit for portfolio-wide), time (display text including timezone), source (absolute local document path). Optional Scrum context: sprint (name or number), sprint_goal (recorded goal). Cadence dates are generated during each refresh. To move one occurrence, copy its Cadence reference from the calendar and add an overrides entry keyed by that reference, for example {\"start\":\"YYYY-MM-DD\"}. Use {\"cancelled\":true} to omit it or status planned, tentative or actual when independently confirmed.",
+  "types": {
+    "pi-planning": {
+      "title": "PI Planning",
+      "scope": "ART"
+    },
+    "art-sync": {
+      "title": "ART Sync",
+      "scope": "ART"
+    },
+    "scrum-of-scrums": {
+      "title": "Scrum of Scrums",
+      "scope": "ART"
+    },
+    "po-sync": {
+      "title": "PO Sync",
+      "scope": "ART"
+    },
+    "system-demo": {
+      "title": "System Demo",
+      "scope": "ART"
+    },
+    "inspect-adapt": {
+      "title": "Inspect & Adapt",
+      "scope": "ART"
+    },
+    "sprint-planning": {
+      "title": "Sprint Planning",
+      "scope": "Team"
+    },
+    "daily-scrum": {
+      "title": "Daily Scrum",
+      "scope": "Team"
+    },
+    "refinement": {
+      "title": "Backlog Refinement",
+      "scope": "Team"
+    },
+    "sprint-review": {
+      "title": "Sprint Review",
+      "scope": "Team"
+    },
+    "sprint-retrospective": {
+      "title": "Sprint Retrospective",
+      "scope": "Team"
+    },
+    "pre-pi-planning": {
+      "title": "Pre-PI Planning",
+      "scope": "Solution"
+    },
+    "post-pi-planning": {
+      "title": "Post-PI Planning",
+      "scope": "Solution"
+    },
+    "solution-demo": {
+      "title": "Solution Demo",
+      "scope": "Solution"
+    }
+  },
+  "events": [],
+  "cadence": {
+    "enabled": true,
+    "first_quarter": "2026-10-01",
+    "future_quarters": 4,
+    "sprint_weeks": 2,
+    "pi_planning_workdays": 1,
+    "holiday_region": "England and Wales",
+    "holidays_through": "2029-12-31",
+    "holidays": [
+      "2026-12-25",
+      "2026-12-28",
+      "2027-01-01",
+      "2027-03-26",
+      "2027-03-29",
+      "2027-05-03",
+      "2027-05-31",
+      "2027-08-30",
+      "2027-12-27",
+      "2027-12-28",
+      "2028-01-03",
+      "2028-04-14",
+      "2028-04-17",
+      "2028-05-01",
+      "2028-05-29",
+      "2028-08-28",
+      "2028-12-25",
+      "2028-12-26",
+      "2029-01-01",
+      "2029-03-30",
+      "2029-04-02",
+      "2029-05-07",
+      "2029-05-28",
+      "2029-08-27",
+      "2029-12-25",
+      "2029-12-26"
+    ],
+    "sprint_events": {
+      "sprint-planning": "first",
+      "daily-scrum": "daily",
+      "refinement": "middle",
+      "sprint-review": "last",
+      "sprint-retrospective": "last",
+      "art-sync": "weekly",
+      "system-demo": "last"
+    },
+    "clash_resolution_from": "2026-12-10"
+  },
+  "overrides": {}
+}

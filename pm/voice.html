@@ -1,0 +1,167 @@
+<style>
+.pg-voice{display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap;margin:3px 0 10px;max-width:100%;vertical-align:middle}
+.pg-voice button{display:inline-flex;align-items:center;gap:5px;background:#162336;border:1px solid #345465;color:#2dd4bf;border-radius:7px;font:600 12px/1.4 system-ui;cursor:pointer;padding:6px 10px;min-height:32px}
+.pg-voice button:hover{background:#1d3546}
+.pg-voice button[aria-pressed=true]{color:#ffb2aa;border-color:#b05a54}
+.pg-voice button[hidden],.pg-voice[hidden]{display:none}
+.pg-voice output{color:#b5c7da;font:12px/1.5 system-ui;overflow-wrap:anywhere}
+.team-rule .pg-voice{margin:3px 0 0}
+</style>
+<script>
+(()=>{
+  const attached=new WeakSet();
+  const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+  const fallback=/Mac/.test(navigator.platform)
+    ?"Use Edit → Start Dictation on your Mac. Enable it in System Settings → Keyboard → Dictation."
+    :"Use your device’s keyboard microphone.";
+  let active;
+  function end(session,message="",abort=false){
+    if(active!==session)return;
+    active=null;
+    clearTimeout(session.timer);
+    session.button.setAttribute("aria-pressed","false");
+    session.caption.textContent="Dictate";
+    session.status.textContent=message;
+    if(abort)session.rec?.abort();
+  }
+  function cancel(){
+    if(active)end(active,"",true);
+  }
+  function insert(field,text){
+    if(field.type==="number"){
+      const words="zero one two three four five six seven eight nine ten".split(" ");
+      const n=text.toLowerCase().replace(/[.!?]+$/,"");
+      const value=/^\d+$/.test(n)?Number(n):words.indexOf(n);
+      if(value<Number(field.min)||value>Number(field.max))return "Say a number from 1 to 10.";
+      field.value=String(value);
+    }else if(field.type==="time"){
+      const match=text.toLowerCase().replace(/[.\s]/g,"").match(/^(\d{1,2})(?::?(\d{2}))?([ap]m)?$/);
+      if(!match||+match[1]>23||+match[2]>59||match[3]&&(+match[1]<1||+match[1]>12))
+        return "Try a time such as 9:30 am.";
+      let h=Number(match[1]);
+      if(match[3])h=h%12+(match[3]==="pm"?12:0);
+      field.value=String(h).padStart(2,"0")+":"+(match[2]||"00");
+    }else{
+      const a=field.selectionStart,b=field.selectionEnd;
+      const left=field.value.slice(0,a), right=field.value.slice(b);
+      const chunk=(/\S$/.test(left)&&!/^[:,.!?;]/.test(text)?" ":"")+text+(/^\w/.test(right)?" ":"");
+      if(field.maxLength>=0&&left.length+chunk.length+right.length>field.maxLength)
+        return "Field limit reached. Text unchanged.";
+      field.setRangeText(chunk,a,b,"end");
+    }
+    field.dispatchEvent(new Event("input",{bubbles:true}));
+    return "";
+  }
+  async function start(session){
+    const {button,caption,field,status,install}=session;
+    if(active===session){
+      if(!session.rec||session.stopping)return cancel();
+      session.stopping=true;
+      status.textContent="Finishing…";
+      session.rec.stop();
+      session.timer=setTimeout(()=>end(session,"",true),4000);
+      return;
+    }
+    cancel();
+    field.focus({preventScroll:true});
+    active=session;
+    session.rec=null;
+    session.stopping=false;
+    install.hidden=true;
+    button.setAttribute("aria-pressed","true");
+    caption.textContent="Stop";
+    status.textContent="Checking local dictation…";
+    try{
+      if(!Recognition||!("processLocally" in Recognition.prototype))
+        return end(session,fallback);
+      let lang="en-GB";
+      if(Recognition.available){
+        session.timer=setTimeout(()=>end(session,fallback),5000);
+        let state=await Recognition.available({langs:[lang],processLocally:true});
+        if(active!==session)return;
+        if(state!=="available"){
+          const us=await Recognition.available({langs:["en-US"],processLocally:true});
+          if(active!==session)return;
+          if(us==="available")lang="en-US";
+          else{
+            install.hidden=!(state==="downloadable"&&Recognition.install);
+            return end(session,(install.hidden?"":"English speech pack required. ")+fallback);
+          }
+        }
+        clearTimeout(session.timer);
+      }
+      const rec=session.rec=new Recognition();
+      rec.processLocally=true;
+      rec.lang=lang;
+      rec.continuous=!["time","number"].includes(field.type);
+      rec.interimResults=true;
+      status.textContent="Allow microphone access when prompted.";
+      rec.onstart=()=>{if(active===session)status.textContent="Listening…"};
+      rec.onresult=e=>{
+        if(active!==session||!field.isConnected||field.disabled||field.readOnly)return;
+        let preview="";
+        for(let i=e.resultIndex;i<e.results.length;i++){
+          const result=e.results[i],text=result[0].transcript.trim();
+          if(!result.isFinal)preview+=text;
+          else if(text){
+            const error=insert(field,text);
+            if(error)return end(session,error,true);
+          }
+        }
+        status.textContent=preview||"Listening…";
+      };
+      rec.onerror=e=>end(session,({"not-allowed":"Allow microphone access in your browser settings.",
+        "audio-capture":"No microphone available.","no-speech":"No speech detected. Try again."})[e.error]||fallback);
+      rec.onend=()=>end(session);
+      rec.start();
+    }catch{end(session,fallback,true)}
+  }
+  function attach(field){
+    if(attached.has(field)||!["textarea","text","search","number","time"].includes(field.type)||field.readOnly)return;
+    attached.add(field);
+    const box=document.createElement("span");
+    box.className="pg-voice";
+    box.innerHTML='<button type="button" aria-pressed="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/></svg><span>Dictate</span></button><button type="button" hidden>Download UK English speech pack</button><output aria-live="polite"></output>';
+    const [button,install]=box.querySelectorAll("button");
+    const status=box.querySelector("output");
+    button.title="Dictate into "+(field.labels?.[0]?.textContent.trim().slice(0,65)||field.placeholder||field.name);
+    button.onclick=()=>{
+      if(active?.button===button)return start(active);
+      return start({button,field,install,status,caption:button.querySelector("span")});
+    };
+    install.onclick=async()=>{
+      install.hidden=true;
+      status.textContent="Installing browser speech pack…";
+      try{
+        if(await Recognition.install({langs:["en-GB"],processLocally:true})){
+          status.textContent="Ready. Select Dictate.";
+          return;
+        }
+      }catch{}
+      status.textContent=fallback;
+    };
+    box.hidden=field.disabled;
+    (field.closest("label")||field).after(box);
+    new MutationObserver(()=>{box.hidden=field.disabled||field.readOnly;if(box.hidden&&active?.field===field)cancel()})
+      .observe(field,{attributes:true,attributeFilter:["disabled","readonly"]});
+  }
+  function scan(node){
+    if(node.nodeType!==1)return;
+    if(node.matches("input,textarea"))attach(node);
+    node.querySelectorAll("textarea,input").forEach(attach);
+  }
+  scan(document.body);
+  new MutationObserver(records=>{
+    if(active&&!active.field.isConnected)cancel();
+    for(const record of records)record.addedNodes.forEach(scan);
+  }).observe(document.body,{childList:true,subtree:true});
+  window.addEventListener("pagehide",cancel);
+  window.addEventListener("hashchange",cancel);
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)cancel()});
+  document.addEventListener("keydown",e=>{if(e.key==="Escape")cancel()});
+  document.addEventListener("submit",cancel,true);
+  document.addEventListener("focusin",e=>{
+    if(active&&e.target!==active.button&&e.target!==active.field)cancel();
+  });
+})();
+</script>

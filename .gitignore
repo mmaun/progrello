@@ -1,0 +1,16 @@
+/data/
+/dashboard/
+/.private/
+/understanding/
+.DS_Store
+__pycache__/
+*.py[cod]
+*.log
+*.sqlite*
+*.pem
+.env*
+.venv/
+connections.json
+service.json
+*.command
+.gstack/

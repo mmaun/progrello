@@ -1,0 +1,2005 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Progrello · Portfolio</title>
+<style>
+/*__PORTFOLIO_CSS__*/
+</style>
+
+</head>
+<body>
+<header>
+  <div class="top">
+    <a class="brand" href="#/overview"><span class="logo" aria-hidden="true">◈</span>Progrello</a>
+    <div class="top-end"><div><a href="#/teams" id="mail-alert" role="alert" style="color:var(--amber)"></a><div class="fresh" id="fresh"></div></div><button id="appearance" type="button"></button></div>
+  </div>
+</header>
+<button type="button" id="menu-toggle" aria-controls="nav" aria-expanded="false">Menu</button>
+<nav id="nav" aria-label="Portfolio"></nav>
+<main id="main" tabindex="-1"></main>
+<dialog id="brief-dialog"></dialog>
+<dialog id="inbox" aria-labelledby="inbox-title"></dialog>
+
+<script>
+const D=/*__DATA__*/null;
+const P=D.p, M=D.meta||{};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const by=(arr,k)=>Object.fromEntries(arr.map(x=>[x[k],x]));
+const E=by(P.epics,"id"),F=by(P.features,"id"),S=by(P.stories,"id"),T=by(P.tasks,"id"),MS=by(P.milestones,"id"),TH=by(P.strategy.themes,"id"),VS=by(P.value_streams,"id"),PR=by(P.products,"id");
+const C=by(P.capabilities||[],"id");
+const TABS=[["overview","Overview"],["strategy","Strategy"],["streams","Value streams"],["teams","Teams"],["sprints","Sprints"],["backlog","Backlog"],["roadmap","Roadmap"],["calendar","Calendar"],["flow","Flow"],["risks","Risks & Decisions"],["settings","Settings"]];
+const KAN=["Funnel","Reviewing","Analysing","Ready","Implementing","Done"];
+let st={tab:"overview",f:{},backlogOpen:new Set(),roadmapOpen:new Set(),streamView:"operational",overviewView:"progress",overviewEpic:null,strategyView:"north-star",strategySelected:null};
+function chip(t,c){return `<span class="chip c-${c||"slate"}">${esc(t)}</span>`}
+const hc=h=>({"At risk":"amber","Off track":"red","On track":"teal","Unknown":"slate","Delivered":"teal","n/a":"slate"}[h]||"slate");
+const ac=a=>a==="Unknown"?"slate":a==="Approved (in principle)"?"violet":/^Approved/.test(a)?"teal":/Proposed|Draft|Awaiting/.test(a)?"violet":/Deferred|Rejected|Superseded/.test(a)?"slate":"amber";
+const kc=k=>({Implementing:"teal",Done:"slate",Ready:"violet",Analysing:"violet",Reviewing:"violet",Funnel:"slate"}[k]||"slate");
+const dc=d=>/PRD|Accepted/.test(d)?"teal":/Merged|DEV|awaiting/.test(d)?"violet":/progress/.test(d)?"amber":"slate";
+const pc=s=>({documented:"teal","founder-directed":"teal",confirmed:"teal",inferred:"violet","not-defined":"amber",partial:"amber",estimate:"violet",missing:"amber","documented-in-part":"violet"}[s]||"slate");
+const link=s=>s?.path?.startsWith("/")?`<a class="mono" href="${fileHref(s.path)}" title="${esc(s.path)}${s.line?":"+s.line:""}">${esc(s.label||s.path.split("/").pop())}</a>${s.exists===false?' <span class="miss">(missing)</span>':""}`:"";
+const links=a=>(a||[]).map(link).join(" · ")||'<span class="mut">no source cited</span>';
+function typ(t){return chip(t==="business"?"Business epic":"Enabler epic",t==="business"?"teal":"violet")}
+function ftyp(t){return chip(t==="business"?"Business feature":"Enabler feature",t==="business"?"teal":"violet")}
+function bar(p){if(!p.total)return `<div class="pbar"></div>`;const d=100*p.delivered/p.total,m=100*(p.merged||0)/p.total,ip=100*(p.in_progress||0)/p.total;return `<div class="pbar"><i class="pd" style="width:${d}%"></i><i class="pm" style="width:${m}%"></i><i class="pp" style="width:${ip}%"></i></div>`}
+const routeHref=(page,id)=>"#/"+page+(id?"/"+encodeURIComponent(id):"");
+const routeLink=(page,id,label,cls="")=>`<a class="${cls}" href="${routeHref(page,id)}">${esc(label)}</a>`;
+const fileHref=path=>esc(encodeURI("file://"+path).replaceAll("#","%23").replaceAll("?","%3F"));
+function fmtd(d){if(!d)return "—";const x=new Date(d+"T00:00:00");return x.toLocaleDateString("en-GB",{day:"numeric",month:"short"})}
+
+/* ---------- header ---------- */
+const menuToggle=$("#menu-toggle");
+menuToggle.onclick=()=>menuToggle.setAttribute("aria-expanded",String(menuToggle.getAttribute("aria-expanded")!=="true"));
+$("#nav").onclick=()=>menuToggle.setAttribute("aria-expanded","false");
+function head(){
+  menuToggle.textContent=(TABS.find(([k])=>k===st.tab)?.[1]||"Portfolio")+"   ▾";
+  menuToggle.setAttribute("aria-expanded","false");
+  const stamp=(M.last_success||P.generated||"").replace("T"," ").slice(0,16);
+  $("#fresh").textContent=stamp?"Refreshed "+stamp:"Refresh time unknown";
+  $("#nav").innerHTML="<div>"+TABS.map(([key,label])=>`<a href="${routeHref(key)}"${key===st.tab?' aria-current="page"':""}>${strategyIcon(navSymbols[key])}${esc(label)}</a>`).join("")+"</div>";
+}
+
+function renderInbox(){
+  const g={};P.inbox.forEach(i=>(g[i.kind]=g[i.kind]||[]).push(i));
+  $("#inbox").innerHTML=`<button class="back" onclick="this.closest('dialog').close()">Close</button><h1 id="inbox-title">Discovery inbox</h1><p class="sub">Information the Programme Manager could not confidently classify. Straightforward associations are resolved automatically; only items marked <b>material</b> need you. Nothing here is a backlog item.</p>`+
+   Object.entries(g).map(([k,v])=>`<h2>${esc(k)} · ${v.length}</h2>`+v.map(i=>`<div class="panel"><div class="row"><b>${esc(i.title)}</b>${i.material?chip("material","red"):chip("auto-resolvable","slate")}</div><div class="sm mut">${esc(i.detail)}</div>${i.items?`<details><summary>${i.items.length} sessions</summary>${i.items.map(x=>`<div class="sm mono">${esc(x.last)} · ${esc(x.title)} · ${esc(x.cwd||"")}</div>`).join("")}</details>`:""}${i.sources?`<div class="sm" style="margin-top:4px">${links(i.sources)}</div>`:""}</div>`).join("")).join("");
+}
+
+/* ---------- overview ---------- */
+function completion(e){
+  const p=e.progress;
+  if(!p.total) return `<span class="completion mut">${e.kanban_state==="Done"?"Accepted · count unavailable":'<span class="unknown-meter" aria-hidden="true"></span>Completion unknown'}</span>`;
+  const scope=p.unit==="work packages"?"approved work packages":p.unit;
+  return `<span class="completion" title="${esc(p.label)}">
+    <meter min="0" max="${p.total}" value="${p.delivered}" aria-label="${esc(p.label)}"></meter>
+    <span>${p.delivered} of ${p.total} ${esc(scope)}</span></span>`;
+}
+function epicCard(e){
+  const context=[e.type==="business"?"Business epic":"Enabler epic",...e.vs.map(v=>VS[v]?.name).filter(Boolean)];
+  return `<a class="epic-card" href="${routeHref("epic",e.id)}">
+    <div class="epic-title">${esc(e.title)}<span class="arrow" aria-hidden="true">→</span></div>
+    <div class="epic-context">${esc(context.join(" · "))}</div>
+    <dl class="epic-indicators">
+      <div><dt>Approval</dt><dd>${chip(e.approval_state,ac(e.approval_state))}</dd></div>
+      <div><dt>Delivery health</dt><dd>${chip(e.health.value,hc(e.health.value))}</dd></div>
+      <div><dt>Delivered or accepted</dt><dd>${completion(e)}</dd></div>
+    </dl></a>`;
+}
+function materialExceptions(){
+  const x=P.exceptions;
+  const decisions=x.decisions.filter(d=>d.material)
+    .sort((a,b)=>Number(b.verified)-Number(a.verified)||b.date.localeCompare(a.date)).slice(0,4);
+  const covered=new Set(decisions.map(d=>d.conflict));
+  const conflicts=x.curated.filter(c=>c.material&&c.kind==="Approval / evidence conflict"&&!covered.has(c.id));
+  const rows=[
+    ...decisions.map(d=>({id:d.id,label:d.verified?d.kind:"Decision · source needs re-verification",text:D.decision_headlines?.[d.id]||`Review decision for ${E[d.epic].title}`})),
+    ...conflicts.map(c=>({id:c.id,label:"Evidence conflict",text:c.title})),
+    ...x.risks.map(r=>({id:"risk-"+r.epic,label:"Documented delivery risk",text:r.title})),
+  ];
+  return rows.slice(0,5);
+}
+const OVERVIEW_VIEWS=[["progress","Progress chart"],["strategy","Strategy map"],["stages","Delivery stages"]];
+
+function overviewEpicButton(epic,selected,content,cls=""){
+  return `<button type="button" class="overview-epic ${cls}" data-overview-epic="${esc(epic.id)}" aria-pressed="${epic.id===selected?.id}">${content}</button>`;
+}
+
+const navSymbols={overview:"grid",strategy:"compass",streams:"layers",teams:"users",sprints:"bolt",backlog:"list",roadmap:"road",calendar:"date",flow:"trend",risks:"shield",settings:"sliders"};
+function setAppearance(light){
+  document.documentElement.dataset.mode=light?"light":"dark";
+  $("#appearance").innerHTML=strategyIcon(light?"moon":"sun")+(light?"Dark":"Light");
+}
+function showBrief(){
+  const dialog=$("#brief-dialog");
+  if(!dialog.firstElementChild){
+    dialog.innerHTML=`<form class="sp"><div class="section-title"><h2>Brief a product owner</h2><button type="button" class="back" data-dismiss>Close</button></div>
+      <label>Team<select name="team">${P.teams.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("")}</select></label>
+      <label>What should the team deliver?<textarea name="brief" rows="5" maxlength="3000" required placeholder="Describe the outcome and any constraints"></textarea></label>
+      <p class="mut" role="status"></p><button class="pi-button" type="submit">Send brief to PO</button></form>`;
+    const form=dialog.querySelector("form");
+    dialog.querySelector("[data-dismiss]").onclick=()=>dialog.close();
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const team=form.elements.team.value;
+      const submit=form.querySelector("[type=submit]");
+      submit.disabled=true;
+      try{
+        await piRequest("sprints",{team,brief:form.elements.brief.value,action:"submit_brief"});
+        form.reset();
+        dialog.close();
+        location.hash="#/sprints/"+encodeURIComponent(team);
+      }catch(error){form.querySelector("[role=status]").textContent=error.message}
+      finally{submit.disabled=false}
+    };
+  }
+  dialog.showModal();
+}
+async function showPOWork(){
+  const box=$("#po-work");
+  if(!box||!PI_LOCAL)return;
+  const results=await Promise.allSettled(P.teams.map(async team=>{
+    const data=await piRequest("sprints?team="+encodeURIComponent(team.id));
+    return data.briefs.map(b=>({...b,teamName:team.name,started:data.boards.find(board=>board.id===b.board)?.started}));
+  }));
+  if(!box.isConnected)return;
+  const briefs=results.flatMap(r=>r.status==="fulfilled"?r.value:[]).sort((a,b)=>(b.received||b.created).localeCompare(a.received||a.created));
+  box.innerHTML=briefs.slice(0,3).map(b=>`<a class="po-line" href="#/sprints/${esc(b.team)}${b.board?"/"+esc(b.board):""}">
+    ${strategyIcon("spark")}<span><strong>${esc(b.teamName)} · ${b.started?"Sprint dashboard":b.board?"Founder review":b.draft?"Sprint draft":b.waiting?"PO update":"Planning brief"}</strong>
+    <small>${b.draft&&!b.board?b.draft.stories.length+" stories · "+fmtd(b.draft.window.id)+" – "+fmtd(b.draft.window.end):b.board?"View sprint":b.waiting?"Input requested":b.received?"Opened":"Queued"}</small></span>↗</a>`).join("")||
+    (results.some(r=>r.status==="rejected")?"Briefs unavailable":"No planning briefs yet");
+}
+function overviewProgress(active,selected){
+  return `<div class="overview-rows">${active.map(e=>{
+    const [label,icon]=STRATEGY_EPIC_DISPLAY[e.id]||[e.title,"box"];
+    const p=e.progress;
+    return overviewEpicButton(e,selected,`${strategyIcon(icon)}
+      <span><strong>${esc(label)}</strong><small>${esc(e.kanban_state)}</small></span>
+      <span class="track">${completion(e)}</span>
+      <b>${p.total?Math.round(100*p.delivered/p.total)+"%":"—"}</b>
+      ${overviewHealth(e)}`,"epic-line")
+  }).join("")||"No active epics"}</div>`;
+}
+function overview(){
+  const active=P.epics.filter(e=>e.kanban_state!=="Done");
+  const done=P.epics.filter(e=>e.kanban_state==="Done");
+  const risk=active.filter(e=>e.health.value==="At risk").length;
+  const unknown=active.filter(e=>e.health.value==="Unknown").length;
+  const exceptions=materialExceptions();
+  const waves=Array.from({length:34},(_,i)=>`<path d="M0 ${175-i*2} C180 ${290-i*5},250 ${5+i*6},410 ${70+i*3} S600 ${266-i*5},800 ${65+i*3}"/>`).join("");
+  const arcs=active.map((e,i)=>{
+    const step=100/active.length;
+    return `<circle cx="100" cy="100" r="81" pathLength="100" stroke="var(--${hc(e.health.value)==="slate"?"mut":hc(e.health.value)})" stroke-dasharray="${step*.94} ${100-step*.94}" stroke-dashoffset="-${i*step}"><title>${esc(e.title)} · ${esc(e.health.value)}</title></circle>`;
+  }).join("");
+  if(PI_LOCAL)queueMicrotask(showPOWork);
+  return `<div class="hero">
+    <svg class="ribbon" viewBox="0 0 800 240" preserveAspectRatio="none" aria-hidden="true">
+    <defs><linearGradient id="silk"><stop stop-color="var(--teal)" stop-opacity="0"/><stop offset=".45" stop-color="var(--teal)"/><stop offset="1" stop-color="var(--violet)"/></linearGradient></defs>
+    <g stroke="url(#silk)" stroke-width=".9" fill="none">${waves}</g></svg>
+    <div class="briefing"><div class="eyebrow">${esc(P.portfolio.name)}</div><small class="as-of">${esc((M.last_success||P.generated||"").slice(0,10))}</small>
+    <h1>${risk?`${risk} of ${active.length} active epics <em>at risk</em>`:`${active.length} active epics`}</h1>
+    <p>${unknown?unknown+" with unknown health · ":""}${esc(P.flow.load.total)} open approved work packages</p>
+    <div class="row">${PI_LOCAL?'<button type="button" class="pi-button launch-brief">'+strategyIcon("spark")+'Brief a PO</button>':""}
+    <a class="pi-button pi-secondary" href="#/risks">Review risks ↗</a></div></div>
+    <div class="dial"><svg viewBox="0 0 200 200" fill="none" stroke-width="10" aria-hidden="true">${arcs}</svg><strong>${active.length}</strong><small>Active epics</small></div>
+  </div>
+  <div class="cockpit"><section class="surface epic-surface"><div class="section-title"><h2>Delivery</h2><a href="#/backlog">Backlog ↗</a></div>
+    <div class="tabs2 overview-views" role="group" aria-label="Overview views">${OVERVIEW_VIEWS.map(([view,label])=>`<button type="button" data-overview-view="${view}" aria-pressed="${st.overviewView===view}">${label}</button>`).join("")}</div>
+    <section id="overview-visual">${overviewVisual(active)}</section></section>
+    <aside>${PI_LOCAL?'<section class="surface"><h2>PO activity</h2><div id="po-work" aria-live="polite">Loading…</div></section>':""}
+    <section class="surface"><div class="section-title"><h2>Needs attention</h2><a href="#/risks">See all ↗</a></div>
+    ${exceptions.slice(0,3).map(i=>`<a class="issue" href="${routeHref("risks",i.id)}"><small>${esc(i.label)}</small><span>${esc(i.text)}</span></a>`).join("")||"No material exceptions"}</section></aside></div>
+    <div class="overview-disclosures"><details><summary>Portfolio vision · ${esc(P.strategy.vision.status)}</summary>${esc(P.strategy.vision.text)}</details>
+    <details><summary>${P.strategy.themes.length} themes</summary>${P.strategy.themes.map(t=>`<p>${esc(t.title)}</p>`).join("")}</details>
+    <details><summary>${done.length} completed epics</summary>${done.map(epicCard).join("")}</details></div>`;
+}
+
+function overviewHealth(epic){
+  const health=epic.health.value;
+  return chip(health==="Unknown"?"Health unknown":health,hc(health));
+}
+
+function overviewStrategy(active,selected){
+  const groups=P.strategy.themes.map(theme=>[theme.title,active.filter(epic=>epic.themes.includes(theme.id))]);
+  const unlinked=active.filter(epic=>!epic.themes.some(id=>TH[id]));
+  if(unlinked.length) groups.push(["Theme unknown",unlinked]);
+  return `<h2>Strategy to delivery</h2>
+    <p class="sm mut overview-caption">Strategic themes and the active epics advancing them</p>
+    <div class="strategy-map">${groups.map(([label,epics])=>`<div class="strategy-map-row">
+      <h3>${esc(label)}</h3><span class="strategy-connector" aria-hidden="true"></span>
+      <div class="strategy-map-items">${epics.map(epic=>overviewEpicButton(epic,selected,`
+        <strong>${esc(epic.title)}</strong><span class="overview-meta">${esc(epic.kanban_state)}</span>${completion(epic)}`
+      )).join("")||'<span class="sm mut">No active epic</span>'}</div>
+    </div>`).join("")||'<p class="mut">No strategic themes recorded.</p>'}</div>`;
+}
+
+function overviewStages(selected){
+  const stages=[...KAN,...new Set(P.epics.map(epic=>epic.kanban_state).filter(stage=>!KAN.includes(stage)))];
+  return `<h2>Delivery stages</h2>
+    <p class="sm mut overview-caption">Kanban stages inferred from recorded evidence</p>
+    <div class="overview-stage-board">${stages.map(stage=>{
+      const epics=P.epics.filter(epic=>epic.kanban_state===stage);
+      return `<section class="kc${stage==="Implementing"?" current":""}">
+        <h3>${esc(stage)} <span>${epics.length}</span></h3>
+        ${epics.map(epic=>overviewEpicButton(epic,selected,`
+          <strong>${esc(epic.title)}</strong>
+          ${stage==="Done"?"":overviewHealth(epic)}
+          ${completion(epic)}`)).join("")||'<p class="sm mut">No epics</p>'}
+      </section>`;
+    }).join("")}</div>`;
+}
+
+function overviewEpicDetail(epic){
+  if(!epic) return "";
+  const themes=epic.themes.map(id=>TH[id]?.title).filter(Boolean);
+  const streams=epic.vs.map(id=>VS[id]?.name).filter(Boolean);
+  return `<div class="section-title"><h3>${esc(epic.title)}</h3>${routeLink("epic",epic.id,"Open epic →")}</div>
+    ${epic.outcome?`<p>${esc(epic.outcome)}</p>`:""}
+    ${themes.length||streams.length?`<p class="sm mut">${esc([...themes,...streams].join(" · "))}</p>`:""}
+    <div class="row sm">${typ(epic.type)} ${chip(epic.kanban_state,kc(epic.kanban_state))}
+      ${chip("Approval · "+epic.approval_state,ac(epic.approval_state))}
+      ${chip("Health · "+epic.health.value,hc(epic.health.value))}
+    </div>`;
+}
+
+function overviewVisual(active){
+  const options=st.overviewView==="stages"?P.epics:active;
+  const selected=options.find(epic=>epic.id===st.overviewEpic);
+  st.overviewEpic=selected?.id;
+  const content=st.overviewView==="stages"?overviewStages(selected):
+    st.overviewView==="strategy"?overviewStrategy(active,selected):overviewProgress(active,selected);
+  return `${content}<div id="overview-epic-detail" class="overview-epic-detail" aria-live="polite">${overviewEpicDetail(selected)}</div>`;
+}
+
+/* ---------- strategy ---------- */
+const STRATEGY_VIEWS=[["north-star","North Star"],["streams","Value streams"],["tiles","Investment coverage"]];
+const STRATEGY_EPICS=P.epics.filter(e=>e.kanban_state!=="Done");
+const investmentsFor=theme=>STRATEGY_EPICS.filter(e=>e.themes.includes(theme.id));
+
+// Display labels on the diagrams. Selection reveals the complete recorded title.
+const STRATEGY_THEME_DISPLAY={}, STRATEGY_EPIC_DISPLAY={}, STRATEGY_STREAM_DISPLAY={};
+const STRATEGY_SYMBOLS={
+  list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1"/>',
+  date:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/>',
+  road:'<path d="M4 4v16M9 6h9M9 12h12M9 18h6"/>',
+  sliders:'<path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',
+  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>',
+  moon:'<path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/>',
+  file:'<path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10l-7-7Z"/><path d="M13 3v7h7M8 14h8m-8 3h6"/>',
+  compass:'<circle cx="12" cy="12" r="9"/><path d="m15.8 8.2-2 5.6-5.6 2 2-5.6z"/>',
+  layers:'<path d="m12 3 9 4.5L12 12 3 7.5 12 3Zm-9 9 9 4.5 9-4.5m-18 4.5 9 4.5 9-4.5"/>',
+  bolt:'<path d="m13 2-9 12h7l-1 8 10-12h-7l1-8z"/>',
+  shield:'<path d="M12 22c5-2 8-5.8 8-10.5V5l-8-3-8 3v6.5C4 16.2 7 20 12 22Z"/><path d="m8.5 12 2.4 2.4 4.8-4.8"/>',
+  trend:'<path d="m3 17 6-6 4 4 8-8m-6 0h6v6"/>',
+  box:'<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Zm0 9 8-4.5M12 12 4 7.5m8 4.5v9"/>',
+  spark:'<path d="M12 2c.8 5.7 2.3 7.2 8 8-5.7.8-7.2 2.3-8 8-.8-5.7-2.3-7.2-8-8 5.7-.8 7.2-2.3 8-8Zm6 16h4m-2-2v4"/>',
+  users:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m1-15a3 3 0 0 1 0 6m2 3a4 4 0 0 1 3 4v2"/>',
+  grid:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+};
+const strategyIcon=name=>`<span class="strategy-picture" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24"
+  fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${STRATEGY_SYMBOLS[name]}</svg></span>`;
+
+function strategySources(refs){
+  const sources=(refs||[]).flatMap(ref=>typeof ref==="string"?srcs([ref]):[ref])
+    .filter(source=>source?.path?.startsWith("/"));
+  if(!sources.length) return "";
+  return `<span class="strategy-source-links" role="group" aria-label="Source documents">${sources.map(source=>{
+    const name=source.path.split("/").pop();
+    const label=name+(source.line?` · line ${source.line}`:"");
+    return `<a class="strategy-source-link" href="${fileHref(source.path)}" target="_blank" rel="noopener noreferrer"
+      title="${esc(label)}" aria-label="Open source ${esc(label)}">${strategyIcon("file")}</a>`;
+  }).join("")}</span>`;
+}
+
+function strategyNode(kind,id,content,cls="",style="",label=""){
+  return `<button type="button" class="strategy-node ${cls}" data-strategy-kind="${kind}" data-strategy-key="${esc(id)}"
+    ${kind==="vision"?"data-strategy-vision":""}${style?` style="${style}"`:""}
+    aria-label="${esc(label)}" aria-pressed="${st.strategySelected?.kind===kind&&st.strategySelected?.id===id}"
+    aria-controls="strategy-selection">${content}</button>`;
+}
+
+function strategyNorthStar(){
+  const themes=P.strategy.themes;
+  const points=[[50,12],[82,21],[72,78],[28,78],[18,21]];
+  const orbital=themes.length===points.length;
+  const vision=strategyNode("vision","vision",`${strategyIcon("compass")}<strong>${esc(P.strategy.vision.text)}</strong><span>Portfolio vision</span>`,
+    "strategy-vision-node","--x:50%;--y:48%;","Portfolio vision");
+  return `<div class="strategy-canvas strategy-orbit${orbital?"":" strategy-orbit-grid"}" role="group" aria-label="Portfolio vision and strategic themes">
+    ${orbital?`<svg class="strategy-wires" viewBox="0 0 800 400" preserveAspectRatio="none" aria-hidden="true">
+      <ellipse class="strategy-orbit-ring" cx="400" cy="192" rx="309" ry="157"></ellipse>
+      <ellipse class="strategy-orbit-ring" cx="400" cy="192" rx="246" ry="123"></ellipse>
+      ${themes.map((theme,i)=>{
+        const [x,y]=points[i];
+        return `<line class="${investmentsFor(theme).length?"":"strategy-unmapped-line"}" x1="400" y1="192" x2="${x*8}" y2="${y*4}"></line>`;
+      }).join("")}
+    </svg>`:""}
+    ${vision}
+    ${themes.map((theme,i)=>{
+      const [label,icon]=STRATEGY_THEME_DISPLAY[theme.id]||[theme.title,"box"];
+      const style=orbital?`--x:${points[i][0]}%;--y:${points[i][1]}%;`:"";
+      return strategyNode("theme",theme.id,`${strategyIcon(icon)}<strong>${esc(label)}</strong><small>${investmentsFor(theme).length} active epic${investmentsFor(theme).length===1?"":"s"}</small>`,
+        "strategy-theme-node"+(investmentsFor(theme).length?"":" strategy-gap"),style,theme.title);
+    }).join("")}
+    <span class="strategy-vision-provenance">Vision · ${esc(P.strategy.vision.status)}</span>
+  </div>`;
+}
+
+function strategyTwoStreams(){
+  const streams=P.value_streams;
+  const streamPositions=new Map(streams.map((stream,i)=>[stream.id,i]));
+  const related=epic=>epic.vs.filter(id=>streamPositions.has(id));
+  const lane=epic=>{
+    const indices=related(epic).map(id=>streamPositions.get(id));
+    return indices.length?indices.reduce((sum,i)=>sum+i,0)/indices.length:streams.length;
+  };
+  const ordered=[...STRATEGY_EPICS].sort((a,b)=>lane(a)-lane(b));
+  const position=(i,total,inset)=>total<=1?50:inset+(100-2*inset)*i/(total-1);
+  const epicY=new Map(ordered.map((epic,i)=>[epic.id,position(i,ordered.length,12)]));
+  const streamY=new Map(streams.map((stream,i)=>[stream.id,position(i,streams.length,26)]));
+  const tones=["teal","blue","purple"];
+  const tone=id=>tones[streamPositions.get(id)%tones.length];
+  return `<div class="strategy-canvas strategy-stream-map" style="--map-height:${Math.max(360,ordered.length*62,streams.length*82)}px"
+    role="group" aria-label="Value streams and their active investments">
+    <svg class="strategy-wires" viewBox="0 0 800 400" preserveAspectRatio="none" aria-hidden="true">
+      ${ordered.flatMap(epic=>related(epic).map(id=>`<path class="strategy-wire-${tone(id)}"
+        d="M 238 ${streamY.get(id)*4} C 404 ${streamY.get(id)*4}, 441 ${epicY.get(epic.id)*4}, 570 ${epicY.get(epic.id)*4}"></path>`)).join("")}
+    </svg>
+    ${streams.map(stream=>{
+      const [label,icon]=STRATEGY_STREAM_DISPLAY[stream.id]||[stream.name,"box"];
+      return strategyNode("stream",stream.id,`${strategyIcon(icon)}<strong>${esc(label)}</strong>`,
+        `strategy-stream-node strategy-tone-${tone(stream.id)}`,`--x:21%;--y:${streamY.get(stream.id)}%;`,stream.name);
+    }).join("")}
+    ${ordered.map(epic=>{
+      const [label,icon]=STRATEGY_EPIC_DISPLAY[epic.id]||[epic.title,"layers"];
+      const ids=related(epic),shared=ids.length>1;
+      return strategyNode("epic",epic.id,`${strategyIcon(icon)}<strong>${esc(label)}</strong>`,
+        `strategy-epic-node strategy-tone-${shared?"purple":ids.length?tone(ids[0]):"neutral"}${shared?" strategy-shared":""}`,
+        `--x:76%;--y:${epicY.get(epic.id)}%;`,epic.title+(shared?" · shared investment":""));
+    }).join("")}
+    ${ordered.length?"":'<p class="mut">No active investments recorded.</p>'}
+  </div>`;
+}
+
+function strategyTiles(){
+  return `<div class="strategy-canvas">
+    <div class="strategy-tiles" role="group" aria-label="Active investments by strategic theme">
+      ${P.strategy.themes.map((theme,i)=>{
+        const n=investmentsFor(theme).length;
+        const [label,icon]=STRATEGY_THEME_DISPLAY[theme.id]||[theme.title,"box"];
+        const tone=["teal","blue","teal","purple","neutral"][i%5];
+        return strategyNode("theme",theme.id,`${strategyIcon(icon)}<strong>${esc(label)}</strong>
+          <span class="strategy-dots">${n?'<i aria-hidden="true"></i>'.repeat(n):'<span>No active investment</span>'}</span>`,
+          `strategy-tile strategy-tone-${tone}${n?"":" strategy-gap"}`,"",`${theme.title} · ${n} active epic${n===1?"":"s"}`);
+      }).join("")||'<p class="mut">No strategic themes recorded.</p>'}
+    </div>
+    <p class="strategy-dot-key"><i aria-hidden="true"></i> One active epic</p>
+  </div>`;
+}
+
+function strategySelection(){
+  const {kind,id}=st.strategySelected||{};
+  const theme=kind==="theme"?TH[id]:null;
+  const epic=kind==="epic"?E[id]:null;
+  const stream=kind==="stream"?VS[id]:null;
+  const vision=kind==="vision"?P.strategy.vision:null;
+  const heading=epic?.title||theme?.title||stream?.name||(vision?"Portfolio vision":"");
+  if(!heading) return "";
+  let content;
+  if(epic){
+    content=`<div class="row sm"><span class="mono mut">${esc(epic.id)}</span>${chip(epic.kanban_state,kc(epic.kanban_state))}
+      ${chip("Approval · "+epic.approval_state,ac(epic.approval_state))}${chip("Health · "+epic.health.value,hc(epic.health.value))}</div>
+      <p>${esc(epic.outcome)}</p><p class="sm mut">${epic.vs.map(key=>esc(VS[key]?.name)).filter(Boolean).join(" · ")}</p>
+      ${routeLink("epic",epic.id,"Open epic →")}`;
+  }else if(theme){
+    const active=investmentsFor(theme);
+    const completed=P.epics.filter(e=>e.kanban_state==="Done"&&e.themes.includes(theme.id));
+    content=`${chip(theme.status,pc(theme.status))}
+      ${active.length?`<ul>${active.map(e=>`<li>${routeLink("epic",e.id,e.title)}</li>`).join("")}</ul>`:'<p class="mut">No active investment mapped.</p>'}
+      ${completed.length?`<details><summary>Completed investments (${completed.length})</summary><ul>${completed.map(e=>`<li>${routeLink("epic",e.id,e.title)}</li>`).join("")}</ul></details>`:""}`;
+  }else if(stream){
+    const active=STRATEGY_EPICS.filter(e=>e.vs.includes(stream.id));
+    content=`${chip(stream.status,pc(stream.status))}<p>${esc(stream.purpose)}</p>
+      ${active.length?`<ul>${active.map(e=>`<li>${routeLink("epic",e.id,e.title)}${e.vs.length>1?' <span class="sm mut">· shared</span>':""}</li>`).join("")}</ul>`:""}
+      ${routeLink("streams",stream.id,"Open value stream →")}`;
+  }else{
+    content=`${chip(vision.status,pc(vision.status))}<p>${esc(vision.text)}</p>`;
+  }
+  const sources=strategySources(theme?.sources||vision?.sources);
+  return `<div class="section-title"><h2 tabindex="-1">${esc(heading)}</h2>
+    <div class="row">${sources}<button type="button" class="back" data-close-strategy>Close</button></div></div>${content}`;
+}
+
+function strategyVisual(){
+  const renderers={"north-star":strategyNorthStar,streams:strategyTwoStreams,tiles:strategyTiles};
+  return `${renderers[st.strategyView]()}<section id="strategy-selection" class="strategy-selection" aria-label="Strategy detail"${st.strategySelected?"":" hidden"}>${strategySelection()}</section>`;
+}
+
+function strategy(){
+  const {vision,outcomes,constraints,okrs,success_measures}=P.strategy;
+  const unrelated=P.inbox.filter(i=>i.kind==="Unknown strategic association");
+  const contextList=entries=>`<ul class="strategy-context-list">${entries.map(item=>`<li>${esc(item.text)}
+    ${chip(item.status,pc(item.status))}${strategySources(item.sources)}</li>`).join("")}</ul>`;
+  return `<div class="strategy-heading"><h1>Portfolio strategy</h1><span class="sub">${esc(P.portfolio.name)}</span></div>
+    <div class="tabs2 strategy-views" role="group" aria-label="Strategy views">
+      ${STRATEGY_VIEWS.map(([view,label])=>`<button type="button" data-strategy-view="${view}" aria-pressed="${st.strategyView===view}" aria-controls="strategy-visual">${label}</button>`).join("")}
+    </div>
+    <section id="strategy-visual" aria-label="Strategy view">${strategyVisual()}</section>
+    <details class="strategy-context"><summary>Strategy details</summary>
+      <details><summary>Portfolio vision</summary><p>${esc(vision.text)} ${chip(vision.status,pc(vision.status))}</p>
+        ${strategySources(vision.sources)}</details>
+      <details><summary>Intended outcomes</summary>${contextList(outcomes)}</details>
+      <details><summary>Guardrails</summary>${contextList(constraints)}</details>
+      <details><summary>OKRs and measures</summary><dl class="kv"><dt>OKRs</dt><dd>${esc(okrs.text)}</dd><dt>Success measures</dt><dd>${esc(success_measures.text)}</dd></dl></details>
+      ${unrelated.length?`<details><summary>Unlinked work</summary><ul class="strategy-context-list">${unrelated.map(item=>`<li><strong>${esc(item.title)}</strong><div class="sm mut">${esc(item.detail)}</div></li>`).join("")}</ul></details>`:""}
+    </details>`;
+}
+/* strategy sources arrive as raw alias strings; resolve for display */
+const ALIAS=D.paths||{};
+function srcs(a){return(a||[]).map(r=>{const m=/^([A-Z]+)([:/])(.*)$/.exec(r);if(!m)return {path:r,label:r};let base=ALIAS[m[1]]||m[1],path,line;if(m[2]===":"){path=base;line=m[3]}else{const mm=/^(.*?):(\d+)$/.exec(m[3]);path=base+"/"+(mm?mm[1]:m[3]);line=mm?mm[2]:null}return {path,line,label:path.split("/").pop()+(line?":"+line:"")}})}
+
+/* ---------- value streams ---------- */
+const OPERATIONAL_STREAMS=P.operational_value_streams||[];
+const OS=by(OPERATIONAL_STREAMS,"id");
+
+function streamSummary(stream,operational){
+  const links=[routeLink("stream",stream.id,"Stream profile")];
+  if(operational){
+    for(const id of stream.development_streams||[]){
+      const enabling=VS[id];
+      if(enabling) links.push(routeLink("streams",id,STRATEGY_STREAM_DISPLAY[id]?.[0]||enabling.name));
+    }
+  }else{
+    links.push(routeLink("backlog",stream.id,"Backlog"));
+    if(P.exceptions.risks.some(risk=>E[risk.epic]?.vs.includes(stream.id))){
+      links.push(`<a href="${routeHref("stream",stream.id)}/risks">Documented risks</a>`);
+    }
+  }
+  return `<div class="stream-summary">
+    <p>${esc(stream.summary||stream.purpose)}</p><div class="stream-summary-links">${links.join("")}</div>
+  </div>`;
+}
+
+function streamProfile(id){
+  const stream=VS[id]||OS[id];
+  if(!stream) return nf();
+  const operational=Object.hasOwn(OS,id);
+  const profile=`<div class="crumb">${routeLink("streams",id,"Value streams")} › Stream profile</div>
+    <div class="section-title"><h1>${esc(stream.name)}</h1>${chip(stream.status,pc(stream.status))}</div>
+    <p class="sub">${esc(stream.summary||stream.purpose)}</p>`;
+  if(operational){
+    const enabling=(stream.development_streams||[]).map(id=>VS[id]).filter(Boolean);
+    return profile+`<section><h2>Enabling development streams</h2>
+      ${enabling.length?`<ul class="stream-profile-list">${enabling.map(v=>`<li>${routeLink("stream",v.id,v.name)}</li>`).join("")}</ul>`:'<p class="mut">None recorded.</p>'}</section>
+      ${strategySources(stream.flow?.sources)}`;
+  }
+  return profile+developmentStreamProfile(stream);
+}
+
+function developmentStreamProfile(stream){
+  const epics=P.epics.filter(epic=>epic.vs.includes(stream.id));
+  const active=epics.filter(epic=>epic.kanban_state!=="Done");
+  const features=P.features.filter(feature=>feature.vs===stream.id);
+  const stories=P.stories.filter(story=>F[story.feature]?.vs===stream.id);
+  const open=stories.filter(story=>!/PRD|Accepted/.test(story.delivery)&&!story.disposition&&/^Approved/.test(story.approval.state)).length;
+  const delivered=features.filter(feature=>/PRD|Accepted/.test(feature.rollup.delivery)).length;
+  const inProgress=features.filter(feature=>feature.rollup.delivery==="In progress").length;
+  const dependencies=[...new Set(epics.flatMap(epic=>epic.dependencies||[]))].map(id=>E[id]).filter(Boolean);
+  const risks=P.exceptions.risks.filter(risk=>E[risk.epic]?.vs.includes(stream.id));
+  const names=values=>values.filter(Boolean).map(esc).join(" · ")||"None recorded";
+  const epicLinks=items=>items.map(epic=>routeLink("epic",epic.id,epic.title)).join(" · ")||"None recorded";
+  return `<div class="two stream-profile">
+    <section class="panel"><h2>Scope</h2><dl class="kv">
+      <dt>Products</dt><dd>${names(stream.products.map(id=>PR[id]?.name))}</dd>
+      <dt>Strategic themes</dt><dd>${names(stream.themes.map(id=>TH[id]?.title))}</dd>
+      <dt>Dependencies</dt><dd>${epicLinks(dependencies)}</dd>
+    </dl></section>
+    <section class="panel"><h2>Delivery</h2><dl class="kv">
+      <dt>Active epics</dt><dd>${epicLinks(active)}</dd>
+      <dt>Features</dt><dd>${features.length} total · ${delivered} delivered or accepted · ${inProgress} in progress</dd>
+      <dt>Open work</dt><dd>${open} approved work packages</dd>
+    </dl><div class="stream-summary-links">${routeLink("backlog",stream.id,"Open backlog")}${routeLink("flow",null,"Portfolio flow")}</div></section>
+  </div>
+  <details class="panel" id="stream-profile-risks"><summary>Documented risks (${risks.length})</summary>
+    ${risks.length?`<ul class="stream-profile-list">${risks.map(risk=>`<li>${routeLink("risks","risk-"+risk.epic,risk.title)}</li>`).join("")}</ul>`:'<p class="mut">None recorded.</p>'}
+  </details>
+  <details class="panel"><summary>Purpose and sources</summary><p>${esc(stream.purpose)}</p><p class="sm mut">${esc(stream.basis)}</p>
+    ${strategySources(stream.sources)}</details>`;
+}
+
+const STREAM_HINTS={
+  operational:"How a customer receives a product or service",
+  development:"How the portfolio builds and supports the solution",
+};
+
+function valueStreamStep(step){
+  return `<div class="section-title"><h3 tabindex="-1">${esc(step.name)}</h3>
+    <button type="button" class="back" data-close-stream-step>Close</button></div><p>${esc(step.detail)}</p>`;
+}
+
+function streamLanes(){
+  const operational=st.streamView==="operational";
+  const collection=operational?OPERATIONAL_STREAMS:P.value_streams;
+  return collection.map((stream,index)=>{
+    const flow=stream.flow;
+    const tone=["teal","blue","purple"][index%3];
+    return `<section class="stream-lane strategy-tone-${tone}" id="${esc(stream.id)}" aria-labelledby="stream-name-${esc(stream.id)}">
+      <div class="section-title stream-lane-heading"><h2 id="stream-name-${esc(stream.id)}">${esc(stream.name)}</h2>
+        <div class="row">${flow?.label?`<span class="sm mut">${esc(flow.label)}</span>`:""}
+          ${chip(stream.status,pc(stream.status))}${strategySources(flow?.sources)}</div>
+      </div>
+      ${flow?.steps?.length?`<div class="stream-lane-scroll" role="region" aria-label="${esc(stream.name)} workflow" tabindex="0">
+        <div class="stream-flow" style="--step-count:${flow.steps.length}">
+          <div class="stream-endpoint">${strategyIcon("bolt")}<span class="stream-endpoint-label">Trigger</span><strong>${esc(flow.trigger)}</strong></div>
+          <ol class="stream-chevron-list" aria-label="Workflow activities">
+            ${flow.steps.map((step,i)=>`<li><button type="button" class="stream-chevron" data-stream-step="${i}"
+              aria-pressed="false" aria-controls="stream-step-${esc(stream.id)}">
+              <span class="stream-chevron-name">${esc(step.name)}</span></button></li>`).join("")}
+          </ol>
+          <div class="stream-endpoint stream-outcome">${strategyIcon(flow.icon||"box")}<span class="stream-endpoint-label">Intended outcome</span><strong>${esc(flow.outcome)}</strong></div>
+        </div>
+      </div><section id="stream-step-${esc(stream.id)}" class="stream-step-detail" aria-label="Selected activity" hidden></section>`
+      :'<p class="sm mut">Workflow steps are not documented.</p>'}
+      ${streamSummary(stream,operational)}
+    </section>`;
+  }).join("")||`<p class="mut">No ${operational?"operational":"development"} value streams recorded.</p>`;
+}
+
+function streams(){
+  return `<h1>Value streams</h1>
+    <div class="tabs2 stream-view-selector" role="group" aria-label="Value stream type">
+      ${[["operational","Operational"],["development","Development"]].map(([type,label])=>`<button type="button" data-stream-view="${type}"
+        aria-pressed="${st.streamView===type}" aria-controls="streams-lanes">${label}</button>`).join("")}
+    </div>
+    <p class="sub stream-page-caption" id="streams-description">${STREAM_HINTS[st.streamView]}</p>
+    <div id="streams-lanes">${streamLanes()}</div>`;
+}
+
+/* ---------- backlog ---------- */
+function filt(){
+  const f=st.f;
+  return P.epics.filter(e=>(!f.vs||e.vs.includes(f.vs))&&(!f.th||e.themes.includes(f.th))
+    &&(!f.ty||e.type===f.ty)&&(!f.ap||e.approval_state===f.ap)
+    &&(!f.dl||(e.kanban_state==="Done")===(f.dl==="done"))&&(!f.hl||e.health.value===f.hl));
+}
+function sel(k,label,opts){
+  return `<select aria-label="${esc(label)}" data-filter="${k}"><option value="">${esc(label)} · All</option>${opts.map(([v,t])=>`<option value="${esc(v)}"${st.f[k]===v?" selected":""}>${esc(t)}</option>`).join("")}</select>`;
+}
+function backlogFeature(feature){
+  const stories=feature.stories.map(id=>S[id]).filter(Boolean);
+  return `<details class="backlog-branch backlog-feature" data-backlog-branch="${esc(feature.id)}"${st.backlogOpen.has(feature.id)?" open":""}>
+    <summary class="backlog-branch-row">
+      <span class="backlog-chevron" aria-hidden="true"></span>
+      <span class="backlog-branch-title"><strong>${esc(feature.title)}</strong>
+        <span class="backlog-meta">${stories.length} ${stories.length===1?"story":"stories"}</span></span>
+      <span class="backlog-state">${chip(feature.rollup.delivery,dc(feature.rollup.delivery))}</span>
+    </summary>
+    <div class="backlog-children backlog-feature-children">
+      <div class="section-title backlog-branch-heading"><h3>Stories</h3>${routeLink("feature",feature.id,"Feature details →")}</div>
+      ${stories.length?`<ul class="backlog-stories">${stories.map(story=>`<li>
+        <a class="backlog-story" href="${routeHref("story",story.id)}">
+          <span><span class="backlog-story-id">${esc(story.original_id)}</span><strong>${esc(story.title)}</strong></span>
+          <span class="backlog-state">${story.blocked?chip("Blocked","red"):""}${chip(story.delivery,dc(story.delivery))}</span>
+          <span class="arrow" aria-hidden="true">→</span>
+        </a>
+      </li>`).join("")}</ul>`:'<p class="sm mut backlog-empty">No stories recorded for this feature.</p>'}
+    </div>
+  </details>`;
+}
+
+function backlogEpic(epic){
+  const features=epic.features.map(id=>F[id]).filter(Boolean);
+  const streams=epic.vs.map(id=>STRATEGY_STREAM_DISPLAY[id]?.[0]||VS[id]?.name).filter(Boolean);
+  const priority=epic.priority.value;
+  const facts=[epic.type==="business"?"Business epic":"Enabler epic",
+    `${features.length} ${features.length===1?"feature":"features"}`,
+    ...streams,
+    ...(priority==="n/a"?[]:[priority==="Unknown"?"Unprioritised":`Priority ${priority.toLowerCase()}`])];
+  return `<details class="backlog-branch backlog-epic" data-backlog-branch="${esc(epic.id)}"${st.backlogOpen.has(epic.id)?" open":""}>
+    <summary class="backlog-branch-row">
+      <span class="backlog-chevron" aria-hidden="true"></span>
+      <span class="backlog-branch-title"><strong>${esc(epic.title)}</strong>
+        <span class="backlog-meta">${esc(facts.join(" · "))}</span></span>
+      <span class="backlog-state">${chip(epic.kanban_state,kc(epic.kanban_state))}${epic.health.value==="n/a"?"":overviewHealth(epic)}</span>
+    </summary>
+    <div class="backlog-children">
+      <div class="section-title backlog-branch-heading"><h2>Features</h2>${routeLink("epic",epic.id,"Epic details →")}</div>
+      <div class="backlog-epic-context">${chip("Approval · "+epic.approval_state,ac(epic.approval_state))}
+        <span class="sm mut">${esc(epic.progress.label)}</span></div>
+      <div class="backlog-features">${features.map(backlogFeature).join("")||'<p class="sm mut backlog-empty">No features recorded for this epic.</p>'}</div>
+    </div>
+  </details>`;
+}
+
+function backlog(){
+  const es=filt();
+  const fl=`<div class="flt">${sel("vs","Value stream",P.value_streams.map(v=>[v.id,v.name]))}${sel("th","Theme",P.strategy.themes.map(t=>[t.id,t.title]))}${sel("ty","Epic type",[["business","Business"],["enabler","Enabler"]])}${sel("ap","Approval",[...new Set(P.epics.map(e=>e.approval_state))].map(x=>[x,x]))}${sel("dl","Lifecycle",[["open","Open"],["done","Completed"]])}${sel("hl","Health",[...new Set(P.epics.map(e=>e.health.value))].map(x=>[x,x]))}</div>`;
+  const list=`<div class="backlog-hierarchy" aria-label="Epic, feature and story hierarchy">${es.map(backlogEpic).join("")||'<p class="mut">No epics match the selected filters.</p>'}</div>`;
+  return `<div class="section-title"><h1>Portfolio backlog</h1><a href="#/sprints" class="pi-button">Send planning brief</a></div>
+    ${fl}<p class="sm mut">${es.length} of ${P.epics.length} epics</p>${list}`;
+}
+
+/* ---------- epic / feature / story ---------- */
+function epicPage(id){const e=E[id];if(!e)return nf();
+  const fs=e.features.map(x=>F[x]),p=e.progress,ap=e.approval;
+  const dec=P.exceptions.decisions.filter(d=>d.epics.includes(id)),rk=P.exceptions.risks.filter(r=>r.epic===id),agg=P.exceptions.technical_aggregate.filter(a=>a.epic===id);
+  const trans=P.kanban_transitions.filter(t=>t.epic===id);
+  return `<div class="crumb"><a href="#/overview">Portfolio</a> › <a href="#/backlog">Backlog</a> › ${esc(e.id)}</div>
+  <div class="row">${typ(e.type)}${chip(e.kanban_state,kc(e.kanban_state))}${chip(e.approval_state,ac(e.approval_state))}${chip("Health: "+e.health.value,hc(e.health.value))}${chip("Priority: "+e.priority.value+" ("+e.priority.status+")","slate")}</div>
+  <h1 class="detail-heading">${esc(e.title)}</h1><p class="sub">${esc(e.inferred_label)}</p>
+  <div class="two"><div class="panel"><h3>Strategic purpose</h3><dl class="kv"><dt>Themes</dt><dd>${e.themes.map(t=>esc(TH[t].title)).join(" · ")}</dd><dt>Value streams</dt><dd>${e.vs.map(v=>routeLink("streams",v,VS[v].name)).join(" · ")}</dd><dt>Products</dt><dd>${e.products.map(v=>esc(PR[v].name)).join(" · ")}</dd><dt>Objectives / OKRs</dt><dd class="miss">Not defined</dd><dt>Intended outcome</dt><dd>${esc(e.outcome)}</dd><dt>Hypothesis</dt><dd>${esc(e.hypothesis.text)} ${chip(e.hypothesis.status,pc(e.hypothesis.status))}</dd><dt>Expected benefit</dt><dd>${esc(e.benefit.text)}</dd><dt>MVP scope</dt><dd>${esc(e.mvp)}</dd><dt>Success measure</dt><dd>${esc(e.success)}</dd></dl></div>
+  <div class="panel"><h3>Approval and Kanban</h3><dl class="kv"><dt>Approval</dt><dd>${chip(ap.state,ac(ap.state))}</dd><dt>Authority · date</dt><dd>${esc(ap.authority||"—")} · ${esc(ap.date||"—")}</dd><dt>Approved scope</dt><dd>${esc(ap.scope)}</dd><dt>Approved version</dt><dd>${esc(ap.version||"—")}</dd><dt>Conditions</dt><dd>${esc(ap.conditions||"—")}</dd><dt>Sources</dt><dd>${links(ap.sources)}</dd><dt>Kanban state</dt><dd>${esc(e.kanban.basis)} ${links(srcs(e.kanban.sources))}</dd><dt>Transitions</dt><dd class="sm">${trans.map(t=>`${esc(t.at.slice(0,10))}: ${esc(t.frm||"—")} → ${esc(t.to)} (${esc(t.note)})`).join("<br>")||"—"}</dd><dt>Health basis</dt><dd class="sm">${esc(e.health.basis)} ${links(e.health.sources)}</dd></dl></div></div>
+  <div class="panel"><h3>Delivery progress</h3>${bar(p)}<b>${esc(p.label)}</b><div class="sm mut">${esc(p.pct_note)}${p.pct!==null?` (${p.pct}% by item count)`:""}</div>
+   ${p.excluded&&Object.values(p.excluded).some(x=>x)?`<div class="sm" style="margin-top:6px">Reported separately (excluded from approved scope): ${Object.entries(p.excluded).filter(([k,v])=>v).map(([k,v])=>v+" "+k.replace("_"," ")).join(" · ")}</div>`:""}</div>
+  ${capabilities(e.id)}
+  <h2>Features (${fs.length})</h2>${fs.length?`<div class="tw"><table><tr><th>Feature</th><th>Type</th><th>Increment</th><th>Approval</th><th>Delivery</th><th>Stories</th></tr>${fs.map(f=>`<tr><td><b>${routeLink("feature",f.id,f.title)}</b><div class="sm mut">${esc(f.id)}${f.original_ids.length?" · source IDs: "+esc(f.original_ids.join(", ")):""}</div></td><td>${ftyp(f.type)}</td><td class="sm">${esc(f.increment||"—")}</td><td>${chip(f.approval.state.slice(0,26),ac(f.approval.state))}</td><td>${chip(f.rollup.delivery,dc(f.rollup.delivery))}</td><td class="sm">${f.stories.length||"—"}</td></tr>`).join("")}</table></div>`:`<div class="panel mut">Not itemised in the sources (history).</div>`}
+  <details><summary>Lean business case and sources</summary><div class="tw"><table><tr><th>Element</th><th>Content</th><th>Status</th></tr>${e.business_case_view.map(r=>`<tr><td>${esc(r.key.replace(/_/g," "))}</td><td>${r.v?esc(r.v)+`<div class="sm">${links(r.sources)}</div>`:'<span class="miss">Missing: not found in any source; not invented</span>'}</td><td>${chip(r.status,pc(r.status))}</td></tr>`).join("")}</table></div>
+  </details><div class="two"><div><h2>Milestones and releases</h2>${e.milestones.map(m=>`<div class="panel sm"><b>${routeLink("roadmap",m,MS[m].name)}</b> ${chip(MS[m].kind,"slate")}${chip(commitLabel(MS[m]),"amber")}<div class="mut">${esc(MS[m].target_text||MS[m].state||"")}</div><div>${MS[m].progress.total?`References ${MS[m].progress.total} work packages (${MS[m].progress.delivered} delivered)`:"No work packages referenced"}</div></div>`).join("")||'<div class="mut">None</div>'}
+  <h2>Dependencies</h2>${(e.dependencies||[]).map(d=>`<div class="panel sm"><a class="lnk" href="#/epic/${d}">${esc(E[d].title)}</a></div>`).join("")||'<div class="mut">None recorded</div>'}</div>
+  <div><h2>Risks and decisions</h2>${rk.map(r=>`<div class="panel sm"><b>Risk</b> ${esc(r.risk)}<div>${links(r.sources)}</div></div>`).join("")}${agg.map(a=>`<div class="panel sm"><b>Technical findings (aggregated)</b> ${a.risk_mentions} risk and ${a.blocker_mentions} blocker mentions in the log, latest ${esc(a.latest)}. <span class="mut">Example (line ${a.line}): ${esc(a.example)}</span></div>`).join("")}${dec.map(d=>`<div class="panel sm"><b>${esc(d.kind)}</b> ${esc(d.ask)} <div>${link(d.source)}</div></div>`).join("")}
+  <h2>Outcome validation</h2><div class="panel sm miss">Not available: no outcome measures are defined, so delivery cannot be confused with business outcome. Completing engineering work does not show the intended benefit was achieved. Continue / pivot / stop decision: none recorded.</div></div></div>
+  <details><summary>Supporting engineering information (${e.session_summary.total} linked sessions, ${e.documents} documents)</summary><div class="panel sm">Claude ${e.session_summary.claude} · Codex ${e.session_summary.codex} · ${e.session_summary.automated} automated review sub-sessions. Last log activity ${esc(e.last_activity||"—")}.${e.session_summary.recent.map(s=>`<div class="mono">${esc(s.last_ts)} · ${esc(s.agent)} · ${esc(s.title)}</div>`).join("")}</div></details>`}
+function capabilities(epicId){
+  const items=Object.values(C).filter(c=>c.epic===epicId);
+  return items.length?`<h2>Capabilities</h2><div class="panel">${items.map(c=>routeLink("capability",c.id,c.title||c.name)).join("<br>")}</div>`:"";
+}
+function capabilityPage(id){
+  const c=C[id];
+  if(!c) return nf();
+  const e=E[c.epic];
+  const features=(c.features||P.features.filter(f=>f.capability===id).map(f=>f.id)).map(id=>F[id]).filter(Boolean);
+  return `<div class="crumb">${routeLink("overview",null,"Portfolio")} › ${routeLink("epic",e.id,e.title)}</div>
+    <h1>${esc(c.title||c.name)}</h1><p class="sub">${esc(c.desc||c.description||"")}</p>
+    <h2>Features</h2><div class="panel">${features.map(f=>routeLink("feature",f.id,f.title)).join("<br>")||"No features recorded."}</div>
+    <details><summary>Capability evidence</summary>${links(srcs(c.sources))}</details>`;
+}
+function commitLabel(m){return({actual:"Actual","plan-target":"Plan target",forecast:"Forecast",none:(milestoneDates(m).length?"Date basis unknown":"Date unknown")})[m.commit]||m.commit}
+function featPage(id){const f=F[id];if(!f)return nf();const e=E[f.epic],ss=f.stories.map(x=>S[x]);
+
+  return `<div class="crumb"><a href="#/overview">Portfolio</a> › <a href="#/backlog">Backlog</a> › <a href="#/epic/${e.id}">${esc(e.title)}</a> › ${esc(f.id)}</div>
+  <div class="row">${ftyp(f.type)}${chip("Approval: "+f.approval.state,ac(f.approval.state))}${chip(f.rollup.delivery,dc(f.rollup.delivery))}${chip(f.status==="inferred"?"Grouping inferred":f.status,"violet")}</div><h1 class="detail-heading">${esc(f.title)}</h1><p class="sub">${esc(f.desc)}</p>
+  <div class="two"><div class="panel"><dl class="kv"><dt>Parent epic</dt><dd><a class="lnk" href="#/epic/${e.id}">${esc(e.title)}</a></dd><dt>Product · value stream</dt><dd>${esc(PR[f.product].name)} · ${routeLink("streams",f.vs,VS[f.vs].name)}</dd><dt>Intended benefit</dt><dd class="miss">Not documented</dd><dt>Original IDs</dt><dd>${esc(f.original_ids.join(", ")||"— (candidate scope; not yet itemised)")}</dd><dt>Increment</dt><dd>${esc(f.increment||"—")}</dd><dt>Approved scope</dt><dd>${esc(f.approval.scope)} <div class="sm mut">basis: ${esc(f.approval.basis)}</div></dd><dt>Delivery basis</dt><dd class="sm">${esc(f.rollup.basis)}</dd>${f.kanban?`<dt>Kanban (feature)</dt><dd>${esc(f.kanban)}: ${esc(f.kanban_basis)}</dd>`:""}<dt>Acceptance criteria</dt><dd>${f.acceptance_n?f.acceptance_n+" extracted":'<span class="miss">None extracted from the plan</span>'}</dd></dl></div>
+  <div class="panel"><h3>Milestones and releases</h3>${P.milestones.filter(m=>(m.feature_refs||[]).includes(id)||ss.some(s=>m.story_refs.includes(s.id))).map(m=>`<div class="sm">${routeLink("roadmap",m.id,m.name)} ${chip(m.kind,"slate")}</div>`).join("")||'<div class="mut sm">none</div>'}<h3 style="margin-top:12px">Supporting plan sources</h3><div class="sm">${[...new Set(ss.map(s=>s.source.path).filter(Boolean))].map(p=>`<a class="mono" href="${fileHref(p)}">${esc(p.split("/").pop())}</a>`).join("<br>")||(f.from_item?`<a class="mono" href="${fileHref(f.from_item.source.path||"")}">${esc((f.from_item.source.path||"").split("/").pop())}</a>`:"—")}</div></div></div>
+  ${ss.length?`<h2>Stories / work packages (${ss.length})</h2><div class="epic-stack">${ss.map(s=>`<a class="epic-card" href="${routeHref("story",s.id)}"><div class="epic-title">${esc(s.original_id)} · ${esc(s.title)} <span class="arrow" aria-hidden="true">→</span></div><div class="row">${chip("Delivery · "+s.delivery,dc(s.delivery))}${chip("Approval · "+s.approval.state,ac(s.approval.state))}${s.disposition?chip(s.disposition,"violet"):""}${s.blocked?chip("Blocked","red"):""}</div></a>`).join("")}</div>`:`<div class="panel mut">No stories recorded for this feature.</div>`}
+
+  ${f.from_item?.evidence?.length?`<details><summary>Feature delivery evidence</summary>${f.from_item.evidence.map(ev=>`<div class="q">${esc(ev.snip||ev.text||"")}<span class="src">${esc(ev.date||"")} ${esc(ev.actor||"")} · ${link(ev)}</span></div>`).join("")}</details>`:""}`}
+function storyPage(id){const s=S[id];if(!s)return nf();const f=F[s.feature],e=E[s.epic];
+  const ts=s.task_ids.map(x=>T[x]);
+  return `<div class="crumb"><a href="#/overview">Portfolio</a> › <a href="#/backlog">Backlog</a> › <a href="#/epic/${e.id}">${esc(e.title)}</a> › <a href="#/feature/${f.id}">${esc(f.title)}</a> › ${esc(s.original_id)}</div>
+  <div class="row">${chip(s.type,"slate")}${chip("Approval: "+s.approval.state,ac(s.approval.state))}${chip(s.delivery,dc(s.delivery))}${chip("Health: "+s.health,hc(s.health))}${s.disposition?chip(s.disposition,"violet"):""}${s.blocked?chip("blocked","red"):""}</div>
+  <h1 class="detail-heading">${esc(s.original_id)} · ${esc(s.title)}</h1><p class="sub">${s.title_normalised?"Title normalised by the Programme Manager; original source text below. ":""}Original identifier preserved.${s.auto_attached?" <b>Auto-attached to the default feature: confirm placement.</b>":""}</p>
+  <div class="two"><div class="panel"><dl class="kv"><dt>Requirement (source text)</dt><dd class="sm">${esc(s.requirement)}</dd><dt>Intended outcome</dt><dd class="miss">Not stated in the plan</dd><dt>Acceptance criteria</dt><dd>${s.acceptance.length?s.acceptance.map(a=>`<div class="sm">• ${esc(a)}</div>`).join(""):'<span class="miss">None extracted from the plan</span>'}</dd><dt>Estimate</dt><dd>${esc(s.estimate||"not documented")}</dd><dt>Planned release</dt><dd>${esc(s.planned_release||"—")}</dd><dt>Milestones</dt><dd>${(s.milestone_ids||[]).map(m=>routeLink("roadmap",m,MS[m].name)).join("<br>")||"—"}</dd><dt>Source</dt><dd>${link({path:s.source.path||"",line:s.source.line,label:(s.source.path||"").split("/").pop()+":"+s.source.line})}</dd></dl></div>
+  <div class="panel"><dl class="kv"><dt>Approval basis</dt><dd class="sm">${esc(s.approval.scope)}<div class="mut">${esc(s.approval.authority||"")} ${esc(s.approval.date||"")} · ${esc(s.approval.basis)}</div>${links(s.approval.sources)}</dd><dt>Delivery state</dt><dd>${esc(s.delivery)} <span class="mut sm">(raw: ${esc(s.delivery_state_raw)})</span></dd><dt>Evidence tier</dt><dd>${esc(s.evidence_tier)}</dd><dt>First mention · delivered</dt><dd>${esc(s.first_seen||"—")} · ${esc(s.delivered_on||"—")}</dd><dt>Remaining work</dt><dd class="sm">${remaining(s)}</dd></dl></div></div>
+  <h2>Tasks (${ts.length})</h2>
+  ${ts.length?`<div class="epic-stack">${ts.map(t=>`<a class="epic-card" href="${routeHref("task",t.id)}"><div class="epic-title">${esc(t.original_id)}<span class="arrow" aria-hidden="true">→</span></div><div class="epic-context">${esc(t.title)}</div><div class="row"><span class="sm mut">${esc(t.kind)}</span>${chip(t.delivery,dc(t.delivery))}</div></a>`).join("")}</div>`:'<p class="mut">No tasks recorded for this story.</p>'}
+  <details><summary>Story evidence and source records</summary>
+
+  <div class="two"><div><h2>Review evidence</h2>${evl(s.review_evidence)}<h2>Test results</h2>${evl(s.test_evidence)}</div><div><h2>Deployment evidence</h2>${evl(s.deployment_evidence)}<h2>Git commits / pull requests</h2>${s.pull_requests.map(p=>`<div class="q">PR #${esc(p.number)}: ${esc(p.clause)}<span class="src">${esc(p.date)} · log line ${p.line}</span></div>`).join("")||'<div class="mut sm">None named for this work package. Git history is not read.</div>'}</div></div>
+  <h2>Evidence timeline (${s.evidence_total} log mentions, latest 6)</h2><div class="tl">${s.evidence.map(ev=>`<div class="e"><b>${esc(ev.date)}</b> · ${esc(ev.actor)} · ${chip(ev.state,"slate")}<div class="sm">${esc(ev.text)}</div><div class="sm mut">log line ${ev.line} ${link(ev)}</div></div>`).join("")||'<div class="mut">No evidence found in the founder log. Absence of evidence is not treated as incomplete or complete.</div>'}</div>
+  </details><details><summary>Related coding sessions (supporting)</summary><div class="panel sm">${s.sessions.length?s.sessions.map(x=>`<div class="mono">${esc(x)}</div>`).join(""):"No session names this work package in its prompts. Programme-level sessions are in the epic's supporting information."}</div></details>`}
+function taskPage(id){
+  const t=T[id];
+  if(!t) return nf();
+  const story=S[t.story],feature=F[story.feature],epic=E[story.epic];
+  return `<div class="crumb">${routeLink("overview",null,"Portfolio")} › ${routeLink("epic",epic.id,epic.title)} › ${routeLink("feature",feature.id,feature.title)} › ${routeLink("story",story.id,story.original_id)}</div>
+    <div class="row">${chip("Task · "+t.kind,"slate")}${chip("Delivery · "+t.delivery,dc(t.delivery))}</div>
+    <h1 class="detail-heading">Task ${esc(t.original_id)}</h1><p class="sub">${esc(t.title)}</p>
+    <h2>Task evidence</h2><div class="panel">${evl(t.evidence)}</div>
+    ${t.source?.path?`<details><summary>Task source</summary><div class="panel">${link(t.source)}${t.source.line?` <span class="mut">· line ${esc(t.source.line)}</span>`:""}</div></details>`:""}`;
+}
+function remaining(s){if(/PRD|Accepted/.test(s.delivery))return "None recorded: delivered.";if(s.disposition==="Re-scoped")return "Re-scoped to a later milestone: not remaining in the current scope.";if(s.delivery==="Not started")return "Not evidenced as started: build, review, test and deployment all remain.";return s.delivery==="Unknown"?"Remaining work is unknown.":"Review, test and production deployment not yet evidenced."}
+function evl(a){return(a||[]).map(e=>`<div class="q">${esc(e.text)}<span class="src">${esc(e.date)} · ${esc(e.actor)} · log line ${e.line} ${link(e)}</span></div>`).join("")||'<div class="mut sm">None recorded.</div>'}
+function nf(){return `<div class="panel">Not found.</div>`}
+
+/* ---------- roadmap ---------- */
+const milestoneDates=m=>[m.actual||m.start||m.end,m.actual||m.end||m.start].filter(Boolean);
+const roadmapStamp=date=>Date.parse(date+"T00:00:00Z");
+const roadmapDate=date=>typeof date==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(roadmapStamp(date));
+const ROADMAP_DAY=86400000;
+const ROADMAP_BASIS={"plan-target":"Plan target",forecast:"Forecast",actual:"Actual",dev:"Merged / DEV",none:"Date basis unknown"};
+
+function dateRange(m){
+  const [start,end]=milestoneDates(m);
+  if(!start) return "Date unknown";
+  const format=d=>new Date(d+"T00:00:00Z").toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"});
+  return start===end?format(start):format(start)+" – "+format(end);
+}
+
+function roadmapScale(){
+  const dates=[...P.milestones.flatMap(milestoneDates),...P.stories.map(story=>story.delivered_on)].filter(roadmapDate).sort();
+  if(!dates.length) return null;
+  const start=roadmapStamp(dates[0]);
+  const days=Math.max(1,Math.round((roadmapStamp(dates.at(-1))-start)/ROADMAP_DAY));
+  const position=date=>3+94*(roadmapStamp(date)-start)/(days*ROADMAP_DAY);
+  return {
+    position,
+    milestones:roadmapMilestonePins(position),
+    ticks:[...new Set([0,Math.round(days/3),Math.round(days*2/3),days])]
+      .map(offset=>new Date(start+offset*ROADMAP_DAY).toISOString().slice(0,10)),
+  };
+}
+
+function milestoneProgress(milestone){
+  const progress=milestone.progress;
+  if(!progress?.total) return "";
+  const moved=progress.re_scoped?` · ${progress.re_scoped} re-scoped`:"";
+  return `${progress.delivered} of ${progress.total} linked work packages delivered or accepted${moved}`;
+}
+
+function roadmapMilestonePins(position){
+  const milestones=P.milestones.filter(m=>m.kind==="milestone").map(m=>{
+    const date=[m.actual,m.end,m.start].find(roadmapDate);
+    return {milestone:m,date,at:date?position(date):null};
+  }).filter(pin=>pin.date).sort((a,b)=>a.date.localeCompare(b.date));
+  const levels=[];
+  return milestones.map(pin=>{
+    let row=levels.findIndex(previous=>pin.at-previous>=11);
+    if(row<0) row=levels.length;
+    levels[row]=pin.at;
+    return {...pin,row};
+  });
+}
+
+function roadmapMilestoneRuler(pins){
+  if(!pins.length) return "";
+  const rows=Math.max(...pins.map(pin=>pin.row))+1;
+  return `<div class="roadmap-row roadmap-milestone-ruler">
+    <b class="roadmap-item">Milestones</b><span></span>
+    <div class="roadmap-milestone-track" style="--marker-rows:${rows}">
+      ${pins.map(({milestone:m,date,at,row})=>{
+        const short=m.name.match(/^Milestone (\d+)/i);
+        const label=short?"M"+short[1]:m.name;
+        const basis=m.actual?"Actual":`${commitLabel(m)}${m.end?"":" · start date"}`;
+        const title=[m.name,basis,dateRange({start:date}),milestoneProgress(m)].filter(Boolean).join(" · ");
+        return `<a class="roadmap-milestone-pin${m.commit==="forecast"?" is-forecast":""}" href="${routeHref("roadmap",m.id)}"
+          title="${esc(title)}" aria-label="${esc(title)}" style="--at:${at}%;--marker-row:${row}"><i aria-hidden="true"></i><span>${esc(label)}</span></a>`;
+      }).join("")}
+    </div>
+  </div>`;
+}
+
+function storyRoadmapRefs(story){
+  // Re-scoped stories use the destination. The original release remains in their source record.
+  return story.disposition==="Re-scoped"?(story.milestone?[story.milestone]:[]):story.milestone_ids||[];
+}
+
+function roadmapRefs(item,level){
+  if(level==="story") return storyRoadmapRefs(item);
+  const direct=P.milestones.filter(m=>level==="epic"?m.epics.includes(item.id):(m.feature_refs||[]).includes(item.id)).map(m=>m.id);
+  const linked=[...new Set([...(item.milestones||[]),...direct])];
+  if(level==="epic"||linked.some(id=>MS[id]&&milestoneDates(MS[id]).some(roadmapDate))) return linked;
+  const work=item.stories.map(id=>S[id]).filter(Boolean).flatMap(storyRoadmapRefs);
+  return [...new Set([...linked,...work])];
+}
+
+function roadmapWindow(item,level){
+  const candidates=roadmapRefs(item,level).map(id=>MS[id]).filter(Boolean).map(m=>({
+    dates:milestoneDates(m).filter(roadmapDate).sort(),
+    kind:m.commit==="plan-target"||m.commit==="forecast"?m.commit:m.actual?"actual":"none",
+  })).filter(event=>event.dates.length);
+  const planned=candidates.filter(event=>["plan-target","forecast"].includes(event.kind));
+  const recorded=candidates.filter(event=>event.kind!=="none");
+  const chosen=planned.length?planned:recorded.length?recorded:candidates;
+  if(chosen.length){
+    const dates=chosen.flatMap(event=>event.dates).sort();
+    const kind=chosen.some(event=>event.kind==="forecast")?"forecast":chosen[0].kind;
+    return {start:dates[0],end:dates.at(-1),kind};
+  }
+  if(level==="story"&&roadmapDate(item.delivered_on)){
+    return {start:item.delivered_on,end:item.delivered_on,kind:item.delivery.startsWith("Merged")?"dev":"actual"};
+  }
+  return null;
+}
+
+function roadmapDateLabel(window){
+  if(!window) return '<span class="roadmap-date-label">Dates unavailable</span>';
+  const title=`${ROADMAP_BASIS[window.kind]} · ${dateRange(window)}`;
+  const short=window.start===window.end?fmtd(window.start):`${fmtd(window.start)} – ${fmtd(window.end)}`;
+  return `<span class="roadmap-date-label" title="${esc(title)}">${esc(short)}</span>`;
+}
+
+function roadmapBar(window,progress,scale){
+  const guides=(scale?.milestones||[]).map(({milestone,at})=>
+    `<i class="roadmap-milestone-guide${milestone.commit==="forecast"?" is-forecast":""}" style="--at:${at}%" aria-hidden="true"></i>`).join("");
+  let bar="";
+  if(window&&scale){
+    const at=scale.position(window.start),span=scale.position(window.end)-at;
+    const label=`${ROADMAP_BASIS[window.kind]} · ${dateRange(window)} · ${progress.pct==null?"Completion percentage unknown":progress.pct+"% complete"}`;
+    bar=`<span class="roadmap-range-bar road-${window.kind}${span===0?" roadmap-point":""}"
+      role="img" aria-label="${esc(label)}" title="${esc(label)}"
+      style="--start:${at}%;--span:${span}%;--completion:${progress.pct??0}%"><i aria-hidden="true"></i></span>`;
+  }
+  return `<div class="roadmap-bar-cell">${guides}${bar}</div>`;
+}
+
+function roadmapProgress(item,level){
+  let pct=null,label="Completion unknown",detail="";
+  if(level==="epic"){
+    const p=item.progress;
+    if(p.pct!=null){pct=p.pct;detail=`${p.delivered}/${p.total} ${p.unit}`;}
+    label=p.label||label;
+    if(pct==null&&item.kanban_state==="Done") detail="Accepted";
+  }else if(level==="feature"){
+    const p=item.rollup,total=p.in_scope??p.n;
+    if(total>0){
+      pct=Math.round(100*p.delivered/total);
+      detail=p.unit==="stories"?`${p.delivered}/${total} stories`:p.delivery;
+    }else{
+      detail=p.delivery;
+    }
+    label=p.basis||label;
+  }else{
+    detail=item.disposition==="Re-scoped"?"Re-scoped":item.delivery;
+    if(["Deployed to PRD","Accepted or delivered"].includes(item.delivery)) pct=100;
+    if(item.delivery==="Not started"&&!item.disposition) pct=0;
+    label=pct==null?"Partial completion is not measured.":pct===100?"Delivered to production or accepted.":"Recorded as not started.";
+  }
+  return {pct,label,detail};
+}
+
+function roadmapRow(item,level,scale){
+  const title=level==="story"?`${item.original_id} · ${item.title}`:item.title;
+  const children=level==="epic"?item.features.map(id=>F[id]).filter(Boolean):
+    level==="feature"?item.stories.map(id=>S[id]).filter(Boolean):null;
+  const next=level==="epic"?"feature":"story";
+  const open=children!==null&&st.roadmapOpen.has(item.id);
+  const childId="roadmap-children-"+item.id;
+  const levelTitle={epic:"Epic",feature:"Feature",story:"Story"}[level];
+  const childCount=children===null?"":`${children.length} ${level==="epic"?(children.length===1?"feature":"features"):(children.length===1?"story":"stories")}`;
+  const dates=roadmapWindow(item,level), progress=roadmapProgress(item,level);
+  return `<section class="roadmap-branch roadmap-${level}" data-roadmap-level="${level}">
+    <div class="roadmap-row">
+      <div class="roadmap-item">
+        ${children===null?`<span class="roadmap-level">${levelTitle}</span>${routeLink("story",item.id,title,"roadmap-story-link")}`
+          :`<button type="button" class="roadmap-branch-button" data-roadmap-toggle="${esc(item.id)}"
+              aria-expanded="${open}" aria-controls="${esc(childId)}">
+            <span class="backlog-chevron" aria-hidden="true"></span><span><span class="roadmap-level">${levelTitle} · ${childCount}</span><strong>${esc(title)}</strong></span>
+          </button>
+          ${routeLink(level,item.id,"Details →","roadmap-item-details")}`}
+        ${roadmapDateLabel(dates)}
+      </div>
+      <div class="roadmap-progress" title="${esc(progress.label)}">
+        <strong>${progress.pct==null?'<span aria-label="Percentage unknown">—</span>':progress.pct+"%"}</strong>
+        ${progress.detail?`<span class="roadmap-progress-note">${esc(progress.detail)}</span>`:""}
+      </div>
+      ${roadmapBar(dates,progress,scale)}
+    </div>
+    ${children===null?"":`<div id="${esc(childId)}" class="roadmap-children"${open?"":" hidden"}>
+      ${children.map(child=>roadmapRow(child,next,scale)).join("")||`<p class="sm mut roadmap-empty">No ${level==="epic"?"features":"stories"} recorded.</p>`}
+    </div>`}
+  </section>`;
+}
+
+function roadmapTimeline(){
+  const scale=roadmapScale();
+  return `<div class="tw roadmap-scroll" tabindex="0" role="region" aria-label="Epic, feature and story timeline">
+    <div class="roadmap-grid">
+      <div class="roadmap-row roadmap-axis">
+        <b class="roadmap-item">Portfolio work</b><b title="Share of recorded items delivered or accepted">Complete</b>
+        ${scale?`<div class="roadmap-axis-ticks">${scale.ticks.map(d=>`<span style="left:${scale.position(d)}%">${fmtd(d)}<small>${d.slice(0,4)}</small></span>`).join("")}</div>`:"<span>Dates</span>"}
+      </div>
+      ${roadmapMilestoneRuler(scale?.milestones||[])}
+      ${P.epics.map(epic=>roadmapRow(epic,"epic",scale)).join("")||'<p class="roadmap-empty">No epics recorded.</p>'}
+    </div>
+  </div>`;
+}
+
+function roadmap(){
+  const stale=P.exceptions.curated.find(c=>c.subkind==="Stale baseline"||c.id==="CF-01");
+  return `<h1>Portfolio roadmap</h1>
+    <p class="sub">Expand an epic to add features, then stories. Bar fill shows recorded completion.</p>
+    ${stale?`<p class="hint warn">${routeLink("risks",stale.id,stale.title)}. The roadmap displays the recorded baseline.</p>`:""}
+    <div class="roadmap-legend" aria-label="Timeline key">
+      <span><i class="roadmap-swatch road-plan-target" aria-hidden="true"></i>Planned</span>
+      <span><i class="roadmap-swatch road-forecast" aria-hidden="true"></i>Forecast</span>
+      <span><i class="roadmap-swatch road-actual" aria-hidden="true"></i>Recorded date</span>
+      <span class="roadmap-scroll-hint">Scroll timeline →</span>
+    </div>
+    ${roadmapTimeline()}
+    <details class="roadmap-event-index"><summary>Milestone and release details</summary>
+    ${P.milestones.map(m=>`<details class="panel" id="${esc(m.id)}"><summary><b>${esc(m.name)}</b> <span class="mut">· ${esc(m.kind)} · ${esc(dateRange(m))}${milestoneDates(m).length?" · "+esc(commitLabel(m)):""}</span></summary>
+      ${m.overdue?chip("Past recorded target","amber"):""}
+      ${m.target_text||m.state?`<p class="sm">${esc(m.target_text||m.state)}</p>`:""}
+      ${milestoneProgress(m)?`<p class="sm">${esc(milestoneProgress(m))}</p>`:""}
+      <dl class="kv"><dt>Related epics</dt><dd>${m.epics.map(id=>routeLink("epic",id,E[id].title)).join(" · ")||"None recorded"}</dd>
+      ${m.children?.length?`<dt>Releases</dt><dd>${m.children.map(id=>MS[id]?routeLink("roadmap",id,MS[id].name):esc(id)).join(" · ")}</dd>`:""}
+      <dt>Work packages</dt><dd>${m.story_refs.map(id=>routeLink("story",id,S[id].original_id)).join(" · ")||"None recorded"}</dd>
+      ${m.feature_refs?.length?`<dt>Features</dt><dd>${m.feature_refs.map(id=>routeLink("feature",id,F[id].title)).join(" · ")}</dd>`:""}
+      <dt>Sources</dt><dd>${strategySources(m.sources)||'<span class="mut">None recorded</span>'}</dd></dl></details>`).join("")}
+    </details>`;
+}
+
+/* ---------- flow ---------- */
+function flow(){const f=P.flow,v=f.velocity,ft=f.flow_time,ld=f.load;
+  const k=(n,l,sub)=>`<div class="kpi"><div class="n">${n}</div><div class="l">${l}</div><div class="sm mut">${sub||""}</div></div>`;
+  const mx=Math.max(1,...Object.values(ld.by_state));
+  const deployed=by(v.deployed,"week"),merged=by(v.merged,"week");
+  const weeks=[...new Set([...Object.keys(deployed),...Object.keys(merged)])].sort();
+  return `<h1>Flow &amp; delivery</h1><p class="sub">${esc(f.boundary)}</p>
+  <div class="kpis">${k(ld.total,"Flow load","approved work packages open")}${k(v.total_deployed+(v.total_merged?" + "+v.total_merged:""),"Flow velocity",`deployed/accepted + merged, ${weeks.length} week(s) of data`)}${k(ft.median!=null?ft.median+" d":"n/a","Flow time (median)",`n=${ft.n}; first log mention to deployed`)}${k(f.blocked.items.length,"Blocked work","latest mention is blocked/pending")}${k(f.ageing.items[0]?f.ageing.items[0].days+" d":"n/a","Oldest open item",f.ageing.items[0]?f.ageing.items[0].original_id:"")}</div>
+  <div class="two"><div class="panel"><h3>Flow load by state</h3>${Object.entries(ld.by_state).map(([k,n])=>`<div class="hbar"><span class="l">${esc(k)}</span><span class="t"><i style="width:${100*n/mx}%"></i></span><b>${n}</b></div>`).join("")}<div class="sm mut">${esc(ld.definition)}</div></div>
+  <div class="panel"><h3>Completed work over time</h3>${weeks.length<3?`<div class="sm warn hint">${weeks.length===1?"One week of delivery records.":weeks.length===0?"No dated delivery records.":"Two weeks of delivery records."}</div>`:""}<table><tr><th>Week of</th><th>Deployed / accepted</th><th>Merged / DEV</th></tr>${weeks.map(week=>`<tr><td>${fmtd(week)}</td><td>${deployed[week]?.n||0}</td><td>${merged[week]?.n||0}</td></tr>`).join("")}</table><div class="sm mut">${esc(v.definition)}</div></div></div>
+  <div class="two"><div class="panel"><h3>Ageing open work</h3><table><tr><th>Work package</th><th>Days</th><th>State</th></tr>${f.ageing.items.map(a=>`<tr><td>${routeLink("story",a.id,a.original_id)} <span class="mut sm">${esc(a.title.slice(0,50))}</span></td><td>${a.days}</td><td class="sm">${esc(a.state)}</td></tr>`).join("")}</table><div class="sm mut">${esc(f.ageing.definition)}</div></div>
+  <div class="panel"><h3>Blocked work</h3>${f.blocked.items.map(b=>`<div class="q"><b>${routeLink("story",b.id,b.original_id)}</b> ${esc(b.why)}<span class="src">last activity ${esc(b.since||"")}</span></div>`).join("")||'<div class="mut">None</div>'}<div class="sm mut">${esc(f.blocked.definition)}</div></div></div>
+  <div class="two"><div class="panel"><h3>Flow time (delivered items)</h3><table><tr><th>Work package</th><th>Days</th></tr>${ft.items.map(i=>`<tr><td>${esc(i.original_id)}</td><td>${i.days}</td></tr>`).join("")}</table><div class="sm mut">${esc(ft.definition)}</div></div>
+  <div class="panel"><h3>Flow distribution</h3>${Object.entries(f.distribution.by_type).map(([k,n])=>`<div class="hbar"><span class="l">${esc(k)}</span><span class="t"><i style="width:${100*n/P.stories.length}%"></i></span><b>${n}</b></div>`).join("")}<div class="sm mut">${esc(f.distribution.definition)}</div></div></div>
+  <h2>Planned versus actual</h2><div class="tw"><table><tr><th>Work package</th><th>Planned release</th><th>Evidenced state</th><th>Delivered on</th></tr>${f.planned_vs_actual.items.map(i=>`<tr><td>${routeLink("story",i.id,i.original_id)} <span class="mut sm">${esc(i.title.slice(0,60))}</span></td><td>${esc(i.release)}</td><td>${chip(i.delivery,dc(i.delivery))}</td><td>${esc(i.delivered_on||"—")}</td></tr>`).join("")}</table></div><p class="sm mut">${esc(f.planned_vs_actual.note)}</p>
+  <div class="two"><div class="panel warn"><b>Flow efficiency: ${esc(f.efficiency.status)}.</b> ${esc(f.efficiency.reason)}</div><div class="panel warn"><b>Flow predictability: ${esc(f.predictability.status)}.</b> ${esc(f.predictability.reason)}</div></div>`;}
+
+/* ---------- risks & decisions ---------- */
+function risks(){const x=P.exceptions;
+  const cnt=(a,l,empty)=>`<div class="panel"><b>${l}</b>: ${a.length?a.length:`<span class="mut">${empty||"none"}</span>`}${a.length?`<div class="sm">${a.map(i=>`<a class="lnk" href="#/story/${i.id}">${esc(i.original_id)}</a>`).join(" ")}</div>`:""}</div>`;
+  return `<h1>Risks, decisions and exceptions</h1><p class="sub">Exception-based: only where intervention is needed. Related technical findings are aggregated into one management issue per epic.</p>
+  <h2>Decisions requiring you (${x.decisions.length})</h2>${x.decisions.map(d=>`<div class="panel" id="${esc(d.id)}"><div class="row">${chip(d.kind,d.kind==="Founder decision"?"amber":"red")}${d.material?chip("material","red"):""}${d.verified?chip("source verified","teal"):chip("re-verify source","amber")}<span class="sm mut">${d.epics.map(e=>esc(E[e].title)).join(" · ")} · ${fmtd(d.date)}</span></div>${D.decision_headlines?.[d.id]?`<h3>${esc(D.decision_headlines[d.id])}</h3>`:""}<div>${esc(d.ask)}</div><div class="sm">${link(d.source)}${d.conflict?` · ${esc(d.conflict)}`:""}</div></div>`).join("")}
+  <h2>Approval and evidence conflicts</h2>${x.curated.filter(c=>c.kind==="Approval / evidence conflict").map(c=>`<div class="panel" id="${esc(c.id)}"><div class="row"><b>${esc(c.id)} · ${esc(c.title)}</b>${c.material?chip("material","red"):""}</div><div class="sm">${esc(c.detail)}</div><div class="sm">${links(c.sources)}</div></div>`).join("")}${x.dynamic.map(c=>`<div class="panel"><b>${esc(c.title)}</b><div class="sm">${esc(c.detail)}</div></div>`).join("")}
+  <h2>Strategic and delivery risks (documented)</h2>${x.risks.map(r=>`<div class="panel" id="risk-${esc(r.epic)}"><b>${routeLink("epic",r.epic,r.title)}</b><div class="sm">${esc(r.risk)}</div><div class="sm">${links(r.sources)}</div></div>`).join("")}
+  <h2>Other exceptions</h2><div class="two">${cnt(x.unauthorised,"Work in progress without a located approval","none")}${cnt(x.missing_completion,"Approved work with no evidence at all","none")}<div class="panel"><b>Overdue commitments</b>: ${x.overdue.length?x.overdue.map(o=>esc(o.name)).join(", "):'<span class="mut">None recorded</span>'}</div><div class="panel"><b>Potential duplicate delivery</b>: <span class="mut">checked by identifier only; none found. CSO-05/07 appear in both M4 and Wave Two prerequisites as references, not duplicates.</span></div><div class="panel"><b>Uncertain classifications</b>: ${P.inbox.length} in the <button class="back" data-inbox>Open discovery inbox</button></div><div class="panel"><b>Strategy confirmation</b>: <span class="mut">${esc(x.curated.find(c=>c.kind==="Strategy confirmation")?.detail||"No confirmation entry recorded.")}</span></div></div>
+  <details><summary>${x.signals.length} unverified founder-line signals detected in recent log entries (raw, may already be resolved)</summary>${x.signals.map(s=>`<div class="q">${esc(s.text)}<span class="src">${esc(s.date)} · ${esc(s.actor)} · log line ${s.line}</span></div>`).join("")}</details>`;}
+
+/* ---------- teams ---------- */
+const teamIcons={};
+
+function teamEpicLinks(ids){
+  return `<ul class="team-epics">${ids.map(id=>`<li>${routeLink("epic",id,E[id].title)}<span aria-hidden="true">↗</span></li>`).join("")}</ul>`;
+}
+
+function teams(selectedId,section){
+  const all=P.teams||[];
+  if(!all.length) return '<h1>Teams</h1><p class="sub">No programme teams available.</p>';
+  if(selectedId==="pi-planning") return teamSharedPlanning();
+  const team=all.find(t=>t.id===selectedId)||all[0];
+  const checkRun=teamRuns(team).findLast(r=>r.checkins?.some(c=>!c.report))||teamRuns(team).at(-1);
+  const signals=teamSignals(team);
+  const settings=section==="ceremonies";
+  return `<div class="section-title team-dashboard-header"><h1>${esc(team.name)}</h1>
+    <div class="row">${PI_LOCAL?`<button type="button" class="pi-button pi-secondary" data-pi-refresh>Refresh</button>`:""}
+      ${routeLink("teams","pi-planning","PI Planning","pi-button pi-secondary")}</div></div>
+    <div class="team-switch" role="group" aria-label="Choose a team">${all.map(t=>
+      `<a href="${routeHref("teams",t.id)}"${t===team?' aria-current="true"':""}>${esc(t.name)}</a>`).join("")}</div>
+    <div class="panel" data-po-health="${esc(team.id)}"></div>
+    ${settings?`<p>${routeLink("teams",team.id,"← Team dashboard")}</p><div class="team-settings-page">${teamCeremonySettings(team)}</div>`:
+      `<div class="team-executive-grid">${teamHierarchy(team)}${teamPerformance(team,signals.latest)}${teamAttention(signals)}</div>
+      <div class="team-dashboard-tools row">
+        <a href="#/sprints/${team.id}">Sprint board</a>
+        <a href="${routeHref("teams",team.id)}/ceremonies">Sprint ceremony settings</a>
+        ${checkRun?`<a href="${piHref(team.id)}/${checkRun.quarter}">PO check-in${signals.pending?` (${signals.pending} open)`:""}</a>`:""}
+      </div>`}
+    ${piState.error?`<p class="sm warn" role="status">${esc(piState.error)}</p>`:""}`;
+}
+
+/* ---------- calendar ---------- */
+let CAL=D.calendar||{types:{},events:[]};
+const calendarToday=()=>{
+  const pieces=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/London",year:"numeric",month:"2-digit",day:"2-digit"})
+    .formatToParts(new Date());
+  const date=Object.fromEntries(pieces.map(part=>[part.type,part.value]));
+  return `${date.year}-${date.month}-${date.day}`;
+};
+const calendarFormat=(day,options)=>new Date(day+"T00:00:00Z").toLocaleDateString("en-GB",{...options,timeZone:"UTC"});
+const calendarState={month:null,day:null,programme:""};
+const calendarDates={actual:["Actual","slate"],planned:["Planned","teal"],tentative:["Tentative","amber"],cadence:["Cadence","violet"]};
+
+function calendarShift(month,offset){
+  const d=new Date(month+"-01T00:00:00Z");
+  d.setUTCMonth(d.getUTCMonth()+offset);
+  return d.toISOString().slice(0,7);
+}
+
+function calendarEvents(programme){
+  return CAL.events
+    .filter(e=>!programme||!e.programme||e.programme===programme)
+    .map(e=>({...e,end:e.end||e.start,scope:CAL.types[e.type].scope,status:e.status||"planned"}))
+    .sort((a,b)=>a.start.localeCompare(b.start)||a.title.localeCompare(b.title));
+}
+
+function calendarUpcoming(events,today){
+  const firstByType=new Map();
+  return events.filter(e=>{
+    if(e.status==="actual"||e.end<today) return false;
+    const key=e.type+"|"+(e.programme||"");
+    if(!firstByType.has(key)) firstByType.set(key,e.start);
+    return firstByType.get(key)===e.start;
+  });
+}
+
+function calendarAgenda(events,teams,empty){
+  if(!events.length) return `<p class="calendar-empty mut">${esc(empty)}</p>`;
+  return `<ul class="calendar-agenda">${events.map(e=>{
+    const [status,colour]=calendarDates[e.status];
+    const start=calendarFormat(e.start,{day:"numeric",month:"short"});
+    const end=e.end!==e.start?calendarFormat(e.end,{day:"numeric",month:"short"}):"";
+    const programme=teams.find(t=>t.id===e.programme)?.name;
+    return `<li class="calendar-event">
+      <div class="calendar-event-date"><time datetime="${e.start}">${start}</time>${end?`<small>to <time datetime="${e.end}">${end}</time></small>`:""}</div>
+      <div class="calendar-event-name"><strong>${esc(e.title)}</strong>
+        <div class="sm mut">${esc([e.scope,programme,e.sprint,e.time].filter(Boolean).join(" · "))}</div>
+        ${e.adjusted_from?`<div class="sm mut">Moved from ${fmtd(e.adjusted_from)}</div>`:""}
+        ${e.sprint_goal?`<div class="calendar-goal sm"><b>Sprint Goal</b> ${esc(e.sprint_goal)}</div>`:""}
+        ${e.cadence_id?`<details class="calendar-reference sm"><summary>Cadence reference</summary><code>${esc(e.cadence_id)}</code></details>`:""}
+      </div>
+      <div class="calendar-event-meta">${chip(status,colour)}${strategySources(e.source?[{path:e.source}]:[])}</div>
+    </li>`;
+  }).join("")}</ul>`;
+}
+
+function calendarNextAgenda(upcoming,teams){
+  const priorities=["pi-planning","sprint-planning","system-demo","refinement"];
+  const featured=new Set(priorities.map(type=>upcoming.find(e=>e.type===type)).filter(Boolean));
+  const first=upcoming.filter(e=>featured.has(e));
+  const rest=upcoming.filter(e=>!featured.has(e));
+  if(!first.length) return calendarAgenda(upcoming,teams,"No upcoming ceremony dates recorded.");
+  return calendarAgenda(first,teams,"")+(rest.length?`<details class="calendar-more">
+    <summary>More upcoming ceremonies (${rest.length})</summary>${calendarAgenda(rest,teams,"")}</details>`:"");
+}
+
+function calendarGrid(month,day,today,events){
+  const first=month+"-01";
+  const offset=(new Date(first+"T00:00:00Z").getUTCDay()+6)%7;
+  const end=new Date(new Date(calendarShift(month,1)+"-01T00:00:00Z").getTime()-86400000).getUTCDate();
+  const cells=Array.from({length:offset+end},(_,index)=>{
+    if(index<offset) return '<span class="calendar-blank" aria-hidden="true"></span>';
+    const n=index-offset+1;
+    const iso=month+"-"+String(n).padStart(2,"0");
+    const rows=events.filter(e=>e.start<=iso&&e.end>=iso);
+    const current=iso===today?' aria-current="date"':"";
+    if(!rows.length) return `<span class="calendar-day"${current}>${n}</span>`;
+    const label=calendarFormat(iso,{weekday:"long",day:"numeric",month:"long"})+`, ${rows.length} ${rows.length===1?"event":"events"}`;
+    return `<button type="button" class="calendar-day" data-calendar-day="${iso}" aria-label="${label}" aria-pressed="${iso===day}"${current}>
+      <span>${n}</span><span class="calendar-dots" aria-hidden="true">${'<i class="calendar-dot"></i>'.repeat(Math.min(rows.length,3))}</span>
+    </button>`;
+  });
+  return `<div class="calendar-grid">${["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(w=>`<b class="calendar-weekday">${w}</b>`).join("")}${cells.join("")}</div>`;
+}
+
+function calendarUnscheduled(upcoming,programme){
+  const scheduled=new Set(upcoming.map(e=>e.type));
+  const scopes=[["ART","Agile Release Train"],["Team","Scrum team"]];
+  if(scheduled.has("po-sync")&&scheduled.has("scrum-of-scrums")) scheduled.add("art-sync");
+  const alternatives=new Set(["po-sync","scrum-of-scrums"]);
+  const rules=CAL.team_settings?.[programme]?.rules||{};
+  const groups=scopes.map(([scope,label])=>{
+    const missing=Object.entries(CAL.types).filter(([id,t])=>t.scope===scope&&!alternatives.has(id)&&!scheduled.has(id)&&rules[id]?.slot!=="off");
+    return missing.length?`<h3>${label}</h3><ul>${missing.map(([id,t])=>`<li>${esc(t.title)}${id==="art-sync"?' <small class="mut">or PO Sync and Scrum of Scrums</small>':""}</li>`).join("")}</ul>`:"";
+  }).join("");
+  const solution=Object.entries(CAL.types).filter(([id,t])=>t.scope==="Solution"&&!scheduled.has(id));
+  const solutionEvents=solution.length?`<details class="calendar-solution sm"><summary>Multi-ART events</summary>
+    <p class="mut">For programmes that coordinate several release trains.</p>
+    <ul>${solution.map(([,t])=>`<li>${esc(t.title)}</li>`).join("")}</ul></details>`:"";
+  return (groups||'<p class="sm mut">Core ceremonies have upcoming dates.</p>')+solutionEvents;
+}
+
+function calendarScheduler(){
+  const state=CAL.scheduler;
+  if(!state) return "";
+  const blocked=state.blocked||[];
+  return `<details class="calendar-scheduler sm">
+    <summary>Ceremony scheduler ${chip(state.error?"Check needed":state.active?"Active":"Off",state.error?"amber":state.active?"teal":"slate")}</summary>
+    ${state.error?`<p>${esc(state.error)}</p>`:'<p class="mut">Due ceremonies are queued for their POs while local Progrello is running.</p>'}
+    ${blocked.length?`<ul>${blocked.map(e=>`<li>${esc(e.ceremony)}${e.team?" · "+esc(P.teams.find(t=>t.id===e.team)?.name||e.team):""} · ${esc(e.reason)}</li>`).join("")}</ul>`:""}
+  </details>`;
+}
+
+function calendarDayAdjustments(day,programme,teams){
+  const changes=Object.entries(CAL.clash_adjustments||{})
+    .filter(([id])=>!programme||id===programme)
+    .flatMap(([id,summary])=>(summary.by_date?.[day]||[]).map(item=>({...item,team:teams.find(t=>t.id===id)?.name||id})));
+  if(!changes.length) return "";
+  const moves=changes.filter(e=>e.kind==="moved").length;
+  const remaining=changes.length-moves;
+  const labels=[moves?`${moves} moved`:"",remaining?`${remaining} need review`:""].filter(Boolean).join(" · ");
+  return `<details class="ceremony-clash-warning sm"><summary>Ceremony clashes · ${esc(labels)}</summary>
+    <ul>${changes.map(e=>`<li>${esc(e.team)} · ${esc(e.title)}${e.target?" → "+fmtd(e.target):e.kind==="unscheduled"?" · Unscheduled":""}</li>`).join("")}</ul>
+  </details>`;
+}
+
+function calendar(){
+  const today=calendarToday();
+  const month=calendarState.month||today.slice(0,7);
+  const day=calendarState.day;
+  const programme=calendarState.programme;
+  const teams=P.teams||[];
+  const events=calendarEvents(programme);
+  const upcoming=calendarUpcoming(events,today);
+  const next=calendarShift(month,1)+"-01";
+  const inMonth=events.filter(e=>e.start<next&&e.end>=month+"-01");
+  const inAgenda=day?inMonth.filter(e=>e.start<=day&&e.end>=day):inMonth;
+  const monthLabel=calendarFormat(month+"-01",{month:"long",year:"numeric"});
+  return `<div class="calendar-heading">
+      <h1>Calendar</h1>
+      ${teams.length?`<label class="calendar-filter">Programme <select id="calendar-programme">
+      <option value="">All programmes</option>${teams.map(t=>`<option value="${esc(t.id)}"${programme===t.id?" selected":""}>${esc(t.name)}</option>`).join("")}
+    </select></label>`:""}
+    </div>
+    ${calendarScheduler()}
+    <div class="calendar-layout">
+      <div>
+        <section class="calendar-panel calendar-upcoming" aria-labelledby="calendar-upcoming">
+          <h2 id="calendar-upcoming">Next ceremonies</h2>
+          ${calendarNextAgenda(upcoming,teams)}
+        </section>
+        <section class="calendar-panel" aria-labelledby="calendar-month">
+          <div class="calendar-toolbar">
+            <h2 id="calendar-month" tabindex="-1" aria-live="polite">${monthLabel}</h2>
+            <div class="calendar-controls">
+              <button type="button" data-calendar-nav="prev" aria-label="Previous month">‹</button>
+              <button type="button" data-calendar-nav="today">Today</button>
+              <button type="button" data-calendar-nav="next" aria-label="Next month">›</button>
+            </div>
+          </div>
+          ${calendarGrid(month,day,today,inMonth)}
+          <div class="calendar-legend sm mut"><i class="calendar-dot" aria-hidden="true"></i> Ceremony scheduled</div>
+        </section>
+        <section aria-labelledby="calendar-agenda">
+          <div class="calendar-agenda-header"><h2 id="calendar-agenda" aria-live="polite">${day?calendarFormat(day,{weekday:"long",day:"numeric",month:"long"}):"Month agenda"}</h2>
+            ${day?`<button type="button" data-calendar-nav="clear">Show full month</button>`:""}
+          </div>
+          ${calendarDayAdjustments(day||today,programme,teams)}
+          ${calendarAgenda(inAgenda,teams,day?"No ceremonies on this day.":"No ceremonies recorded this month.")}
+        </section>
+      </div>
+      <aside class="calendar-panel calendar-unscheduled" aria-labelledby="calendar-unscheduled">
+        <h2 id="calendar-unscheduled">Dates to plan</h2>
+        <p class="sm mut">Ceremonies with no upcoming date recorded.</p>
+        ${calendarUnscheduled(upcoming,programme)}
+        ${CAL.cadence?.enabled?`<details class="calendar-solution sm"><summary>Automatic cadence</summary>
+          <p class="mut">PI Planning starts each quarter, followed by ${CAL.cadence.sprint_weeks}-week sprints. Past cadence dates show the planned rhythm only.</p>
+          ${CAL.cadence.holidays_through?`<p class="mut">${esc(CAL.cadence.holiday_region)} holidays included through ${calendarFormat(CAL.cadence.holidays_through,{month:"long",year:"numeric"})}.</p>`:""}</details>`:""}
+      </aside>
+    </div>`;
+}
+
+function calendarRedraw(focus){
+  $("#main").innerHTML=calendar();
+  ($(focus)||$("#calendar-agenda")).focus({preventScroll:true});
+}
+
+/* ---------- PI Planning ---------- */
+const PI_LOCAL=location.protocol==="http:"&&location.hostname==="127.0.0.1";
+const piState={runs:null,error:"",message:"",invite:null,busy:false};
+const PI_STAGES={briefing:"PO briefing",collecting:"Team breakout",review:"Founder review",rework:"PO revision",published:"Published"};
+
+function piHref(team){return routeHref("teams",team)+"/pi"}
+
+function piQuarters(){
+  const day=calendarToday();
+  const quarter=Number(day.slice(0,4))*4+Math.floor((Number(day.slice(5,7))-1)/3);
+  return [quarter+1,quarter,quarter+2,quarter+3].map(n=>`${Math.floor(n/4)}-Q${n%4+1}`);
+}
+
+function teamRuns(team){
+  return (piState.runs||[]).filter(r=>r.team===team.id);
+}
+
+function teamSignals(team){
+  const runs=teamRuns(team);
+  const checks=runs.flatMap(r=>r.checkins||[]);
+  const latest=checks.filter(c=>c.report).sort((a,b)=>(b.report.reported_at||b.at).localeCompare(a.report.reported_at||a.at))[0];
+  const epics=new Set(team.active_epics);
+  const blocked=P.flow.blocked.items.filter(item=>epics.has(item.epic));
+  const late=P.exceptions.overdue.filter(item=>MS[item.id]?.epics.some(id=>epics.has(id)));
+  const risks=P.exceptions.risks.filter(item=>epics.has(item.epic));
+  return {latest,blocked,late,risks,pending:checks.filter(c=>!c.report).length};
+}
+
+function teamExceptions(items,label,renderItem){
+  return items.length?`<details class="team-signal-detail"><summary>${label} (${items.length})</summary><ul>
+    ${items.map(item=>`<li>${renderItem(item)}</li>`).join("")}</ul></details>`:"";
+}
+
+function teamHierarchy(team){
+  const coordinator=team.named.find(person=>person.role==="Product Owner");
+  const people=team.named.filter(person=>person!==coordinator);
+  const title=person=>person.role||"Role unconfirmed";
+  return `<section class="team-daily-card team-hierarchy">
+    <div class="section-title"><h2>Team structure</h2>${team.roster?strategySources([team.roster]):""}</div>
+    <div class="team-tree">
+      <div class="team-tree-po">${strategyIcon("compass")}<div><strong>Product Owner</strong>
+        ${coordinator?.name==="PO"?"":`<small>${coordinator?esc(coordinator.name):"Unassigned in records"}</small>`}</div></div>
+      ${people.length?`<ul class="team-tree-branches" aria-label="Team roles coordinated by the Product Owner">${people.map(person=>`<li>
+        <details><summary>${strategyIcon("users")}<strong>${esc(title(person))}<small class="allocation-name" data-allocation-name="${esc(person.name)}"></small></strong></summary>
+          <div class="team-tree-member sm">${esc(person.name)}${person.last_seen?" · Last observed "+fmtd(person.last_seen):""}</div>
+        </details></li>`).join("")}</ul>`:'<p class="team-tree-empty sm mut">No named team roles recorded.</p>'}
+    </div>
+    <div data-team-allocation="${esc(team.id)}"></div>
+    ${team.workspace.length?`<details class="team-signal-detail sm"><summary>${team.workspace.length} unnamed workspace ${team.workspace.length===1?"session":"sessions"}</summary><ul>${team.workspace.map(item=>`<li>${item.agent==="claude"?"Claude Code":"Codex"}${item.last_seen?" · "+fmtd(item.last_seen):""} · Role unverified</li>`).join("")}</ul></details>`:""}
+  </section>`;
+}
+
+function teamSprint(team){
+  const today=calendarToday();
+  const quarter=piQuarters()[1];
+  const events=CAL.events.filter(e=>e.programme===team.id&&e.cadence_id?.startsWith(quarter+"/S"));
+  const sprintKey=e=>e.cadence_id.split("/").slice(0,2).join("/");
+  const active=events.find(e=>e.sprint_start&&e.sprint_start<=today&&today<=e.sprint_end);
+  if(!active) return null;
+  const current=events.filter(e=>sprintKey(e)===sprintKey(active));
+  const goals=[...new Set(current.map(e=>e.sprint_goal?.trim()).filter(Boolean))];
+  return {label:active.sprint,range:`${fmtd(active.sprint_start)} – ${fmtd(active.sprint_end)}`,goals};
+}
+
+function teamPerformance(team,latest){
+  const sprint=teamSprint(team);
+  const selected=teamRuns(team).find(r=>r.quarter===piQuarters()[1]&&r.published);
+  const items=team.active_epics.map(id=>E[id]).filter(Boolean);
+  const label=sprint?sprint.label:"Sprint";
+  const reportDate=latest?fmtd((latest.report.reported_at||latest.at).slice(0,10)):"";
+  return `<section class="team-daily-card team-performance">
+    <div class="section-title"><h2>${esc(label)}</h2>${sprint?`<span class="sm mut">${esc(sprint.range)}</span>`:""}</div>
+    <div class="team-goal">
+      <div class="sm mut">Sprint goal</div>
+      ${sprint?.goals.length===1?`<strong>${esc(sprint.goals[0])}</strong>`:
+        `<strong>${sprint?.goals.length?"Multiple goals recorded":"No goal recorded"}</strong>`}
+      ${sprint?.goals.length>1?`<details class="sm"><summary>View recorded goals</summary>${piList(sprint.goals)}</details>`:""}
+      ${sprint?.goals.length?'<div class="sm mut">Goal progress · Unverified</div>':""}
+    </div>
+    ${selected?.draft?.objectives?.length?`<details class="team-signal-detail sm"><summary>PI objectives</summary>
+      ${piList(selected.draft.objectives.map(o=>o.outcome+" · "+o.commitment))}</details>`:""}
+    <div class="team-backlog-bars"><h3>Backlog progress</h3>
+      ${items.slice(0,3).map(e=>{
+        const {total,delivered,unit}=e.progress;
+        const value=total?`${delivered}/${total}`:"Unknown";
+        const desc=total?`${delivered} of ${total} ${unit} delivered or accepted`:"Completion unknown";
+        return `<div class="team-backlog-row">
+          <div>${routeLink("epic",e.id,e.title)} <strong title="${esc(desc)}">${value}</strong></div>
+          ${total?`<meter min="0" max="${total}" value="${delivered}" aria-label="${esc(desc)}"></meter><small class="sm mut">${esc(unit)}</small>`:""}
+        </div>`;
+      }).join("")||'<p class="sm mut">No open epics linked.</p>'}
+      ${items.length>3?`<details class="sm"><summary>More epics</summary>${teamEpicLinks(items.slice(3).map(e=>e.id))}</details>`:""}
+    </div>
+    ${latest?`<details class="team-signal-detail sm"><summary>PO update · ${esc(reportDate)}</summary><p>${esc(latest.report.summary)}</p></details>`:
+      '<p class="sm mut team-report-empty">No PO update recorded</p>'}
+  </section>`;
+}
+
+function teamAttention(signals){
+  const {latest,blocked,late,risks}=signals;
+  const report=latest?.report;
+  const reportDate=report?fmtd((report.reported_at||latest.at).slice(0,10)):"";
+  const preview=value=>esc(value.length>100?value.slice(0,97)+"…":value);
+  return `<section class="team-daily-card team-attention">
+    <div class="section-title"><h2>Needs attention</h2></div>
+    <div class="team-attention-row">${chip(blocked.length+" backlog signals",blocked.length?"amber":"slate")}
+      ${chip(late.length+" overdue roadmap items",late.length?"red":"slate")}</div>
+    ${blocked.length?`<ul class="team-alert-list">${blocked.slice(0,3).map(item=>`<li>
+      ${S[item.id]?routeLink("story",item.id,item.title):esc(item.title)}
+      <small class="mut">${[item.original_id,item.since&&fmtd(item.since)].filter(Boolean).map(esc).join(" · ")}</small>
+    </li>`).join("")}</ul>`:'<p class="sm mut">No backlog blocker signals recorded.</p>'}
+    ${blocked.length>3?teamExceptions(blocked.slice(3),"More blocker signals",item=>S[item.id]?routeLink("story",item.id,item.title):esc(item.title)):""}
+    ${teamExceptions(late,"Overdue roadmap items",item=>routeLink("roadmap",item.id,item.name))}
+    ${report?`<div class="team-po-alert sm"><strong>PO report · ${esc(reportDate)}</strong>
+      <div>Blockers · ${preview(report.blockers)}</div>${report.delays?`<div>Delays · ${preview(report.delays)}</div>`:""}
+      ${report.blockers.length>100||report.delays?.length>100?`<details class="sm"><summary>Full PO notes</summary>
+        <p>${esc(report.blockers)}</p>${report.delays?`<p>${esc(report.delays)}</p>`:""}</details>`:""}</div>`:""}
+    ${teamExceptions(risks,"Documented risks",item=>`${routeLink("epic",item.epic,item.title)}<small class="mut">${esc(item.risk)}</small>`)}
+  </section>`;
+}
+
+function ceremonyClashNotice(summary){
+  if(!summary) return "";
+  const {moved,unscheduled,fixed_conflicts,examples}=summary;
+  if(!moved&&!unscheduled&&!fixed_conflicts) return '<p class="sm mut">No clashes required adjustment.</p>';
+  const counts=[
+    moved?`${moved} moved`:"",
+    unscheduled?`${unscheduled} could not fit`:"",
+    fixed_conflicts?`${fixed_conflicts} dates with fixed clashes`:""
+  ].filter(Boolean).join(" · ");
+  return `<div class="ceremony-clash-warning">
+    <strong>${moved||unscheduled?"Schedule adjusted":"Fixed clashes need review"}</strong><div class="sm">${esc(counts)} across the generated calendar.</div>
+    ${unscheduled?'<div class="sm">Occurrences that could not fit were left unscheduled.</div>':""}
+    ${fixed_conflicts?'<div class="sm">Shared and fixed events need manual review.</div>':""}
+    ${examples.length?`<details class="sm"><summary>Examples</summary><ul>
+      ${examples.map(e=>`<li>${esc(e.title)} · ${fmtd(e.date)}${e.target?" → "+fmtd(e.target):e.kind==="unscheduled"?" · Unscheduled":""}</li>`).join("")}</ul></details>`:""}
+  </div>`;
+}
+
+function teamCeremonySettings(team){
+  const days={first:"Sprint start",middle:"Mid-sprint",last:"Sprint end",daily:"Every working day","calendar-daily":"Daily (24/7)",off:"Off"};
+  const defaults=CAL.team_defaults||{};
+  const saved=CAL.team_settings?.[team.id];
+  const rules=saved?.rules||{};
+  return `<section id="team-ceremony-settings" class="team-work team-ceremony-settings">
+    <h2>Sprint ceremonies</h2><p class="sm mut">Changes apply from the next sprint. Times use London time.</p>
+    ${!PI_LOCAL?`<p class="sm mut">Open the local Progrello service to edit these settings.</p>`:""}
+    <form data-team-ceremonies="${esc(team.id)}">
+      ${Object.entries(defaults).map(([kind,defaultSlot])=>{
+        const slots=kind==="daily-scrum"?["daily","calendar-daily","off"]:["first","middle","last","daily","calendar-daily","off"];
+        const current=rules[kind]||{slot:defaultSlot,time:""};
+        return `<fieldset class="team-rule"><legend>${esc(CAL.types[kind]?.title||kind)}</legend>
+          <label>When <select name="${esc(kind)}-slot"${PI_LOCAL?"":" disabled"}>${slots.map(slot=>
+            `<option value="${slot}"${slot===current.slot?" selected":""}>${days[slot]}</option>`).join("")}</select></label>
+          <label>Time <input type="time" name="${esc(kind)}-time" value="${esc(current.time)}"${PI_LOCAL?"":" disabled"}></label>
+        </fieldset>`;
+      }).join("")}
+      <label class="ceremony-clash-option"><input type="checkbox" name="avoid-clashes"${saved?.avoid_clashes!==false?" checked":""}${PI_LOCAL?"":" disabled"}> Automatically resolve clashes</label>
+      <p class="sm mut">At most two ceremonies per day, with Daily Scrum as one of the two.</p>
+      ${PI_LOCAL?`<button type="submit" class="pi-button"${Object.keys(defaults).length?"":" disabled"}>Save ceremony settings</button>`:""}
+      <p class="sm mut team-settings-status" role="status"></p>
+      <div data-ceremony-clash-notice aria-live="polite">${saved?.avoid_clashes?ceremonyClashNotice(CAL.clash_adjustments?.[team.id]):""}</div>
+    </form>
+  </section>`;
+}
+
+function teamSharedPlanning(){
+  const quarter=piState.quarter||piQuarters()[0];
+  const all=P.teams||[];
+  const runs=(piState.runs||[]).filter(r=>r.quarter===quarter);
+  const ready=all.filter(t=>t.named.filter(p=>p.role==="Product Owner").length===1&&!runs.some(r=>r.team===t.id));
+  const event=CAL.events.find(e=>e.cadence_id===quarter+"/pi-planning");
+  const date=event?calendarFormat(event.start,{weekday:"short",day:"numeric",month:"short",year:"numeric"}):"";
+  return `<p>${routeLink("teams",null,"← Teams")}</p><div class="section-title"><h1>PI Planning</h1>
+    ${PI_LOCAL?`<button type="button" class="pi-button pi-secondary" data-pi-refresh>Refresh runs</button>`:""}</div>
+    <p class="sub">One planning quarter for all teams. Each PO coordinates their own team.</p>
+    <div id="pi-notice" class="pi-notice" role="status">${esc(piState.error||piState.message)}</div>
+    <form class="pi-run-bar" data-pi-form="start_quarter">
+      <label>Quarter <select id="team-pi-quarter" name="quarter">${piQuarters().map(q=>`<option${q===quarter?" selected":""}>${q}</option>`).join("")}</select></label>
+      ${PI_LOCAL&&piState.runs!==null&&ready.length?`<button class="pi-button" type="submit">Start PI Planning for ${ready.length} ready ${ready.length===1?"team":"teams"}</button>`:""}
+    </form>
+    ${event?`<p class="sm mut">Shared PI Planning · ${esc(date)} ${chip(event.status==="cadence"?"Cadence":"Planned",event.status==="cadence"?"violet":"teal")}</p>`:""}
+    <div class="team-daily-grid">${all.map(team=>{
+      const run=runs.find(r=>r.team===team.id);
+      const readyPO=team.named.filter(p=>p.role==="Product Owner").length===1;
+      const status=run?PI_STAGES[run.stage]:!PI_LOCAL?"Open local Progrello":piState.runs===null?"Checking readiness":readyPO?"Ready to start":"Product Owner needed";
+      return `<section class="team-daily-card"><h2>${esc(team.name)}</h2><p class="sm mut">${status}</p>
+        ${run?`<a class="lnk" href="${piHref(team.id)}/${run.quarter}">Open team planning run</a>`:""}</section>`;
+    }).join("")}</div>`;
+}
+
+function piList(values){
+  return values.length?`<ul>${values.map(value=>`<li>${esc(value)}</li>`).join("")}</ul>`:"";
+}
+
+function piPeople(run){
+  return `<section class="panel pi-panel"><h2>Team breakout</h2><div data-po-health="${esc(run.team)}"></div>
+    ${run.brief?`<p class="mut">${esc(run.brief)}</p>`:'<p class="mut">The PO opens the breakout and assigns work to the team.</p>'}
+    <ul class="pi-people">${run.people.map(p=>{
+      const state=p.connected?"Previously linked":p.invited?"Invite issued":"Awaiting connection";
+      return `<li><div class="row"><strong>${esc(p.name)}</strong>${chip(p.role,p.role==="Product Owner"?"teal":"slate")}</div>
+        <div class="sm mut">${state}${p.input?" · Input received":""}${p.vote?` · Confidence ${p.vote.score}/5`:""}</div>
+        ${p.assignment?`<div class="sm">${esc(p.assignment)}</div>`:""}
+        ${p.input?`<details class="sm"><summary>Planning input</summary>
+          <p>${esc(p.input.notes)}</p><p>Capacity · ${esc(p.input.capacity)}<br>Load · ${esc(p.input.load)}</p>
+          ${piList([...p.input.dependencies,...p.input.risks])}</details>`:""}
+        ${p.vote?.reason?`<div class="sm mut">${esc(p.vote.reason)}</div>`:""}
+        ${(run.stage!=="published"||run.checkins?.some(c=>!c.report))?`<button type="button" class="pi-button pi-secondary" data-pi-connect="${p.id}" data-pi-run="${run.id}">${p.invited?"Replace invite":"Connect bot"}</button>`:""}
+      </li>`;
+    }).join("")}</ul>
+  </section>`;
+}
+
+function piCheckins(run){
+  const po=run.people.find(p=>p.role==="Product Owner");
+  const stages={queued:po?.connected?"Queued for PO":"Waiting for PO to connect",collecting:"Collecting replies",reported:"Ready to review",recorded:"Recorded in PI plan"};
+  const name=c=>c.ceremony?esc(c.ceremony.title):c.kind==="standup"?"Daily standup":"Progress check";
+  return `<section class="panel pi-panel"><h2>Check in with the PO</h2>
+    <p class="sm mut">The PO reports progress against the plan or asks the team to run a standup.</p>
+    <form data-pi-form="checkin_start" data-pi-run="${run.id}">
+      <label class="sm">Focus (optional)<textarea name="note" rows="2" maxlength="1000" placeholder="What should the PO focus on?"></textarea></label>
+      <div class="pi-run-bar">
+        <button class="pi-button" name="kind" value="progress">Ask for progress</button>
+        <button class="pi-button pi-secondary" name="kind" value="standup">Run daily standup</button>
+      </div>
+    </form>
+    ${!po?.connected?`<p class="sm mut">Connect the PO to deliver queued requests.</p>`:""}
+    <ul class="pi-results">${(run.checkins||[]).slice().reverse().map(c=>`<li>
+      <div class="row"><strong>${name(c)}</strong>${chip(c.stage==="queued"&&c.received_at?"Received by PO":stages[c.stage],c.stage==="recorded"?"teal":"violet")}</div>
+      <p class="sm mut">${esc(calendarFormat(c.at.slice(0,10),{day:"numeric",month:"short",year:"numeric"}))} · ${esc(c.baseline.source)}
+      ${c.ceremony?` · ${esc(c.ceremony.time)} London time · Scheduled`:""}
+      ${c.kind!=="progress"?` · ${Object.keys(c.replies).length} of ${run.people.length} replies`:""}</p>
+      ${c.note?`<p class="sm">${esc(c.note)}</p>`:""}
+      ${Object.keys(c.replies).length?`<details class="sm"><summary>Team replies</summary><ul class="pi-results">
+        ${Object.entries(c.replies).map(([id,r])=>`<li><strong>${esc(run.people.find(p=>p.id===id)?.name||id)}</strong>
+        ${r.yesterday!==undefined?`<div>Yesterday · ${esc(r.yesterday)}</div><div>Today · ${esc(r.today)}</div>`:
+          `<div>${esc(r.work)} · ${esc(r.progress)}</div><div>Next · ${esc(r.next)}</div>`}
+        <div>Blockers · ${esc(r.blockers)}</div></li>`).join("")}</ul></details>`:""}
+      ${c.report?`<p>${esc(c.report.summary)}</p><p class="sm">Blockers · ${esc(c.report.blockers)}</p>
+        ${c.report.delays?`<p class="sm">Delays · ${esc(c.report.delays)}</p>`:""}
+        ${c.report.missing.length?`<p class="sm mut">Missing replies · ${esc(c.report.missing.join(", "))}. ${esc(c.report.missing_reason)}</p>`:""}
+        ${c.report.changes.length?`<h3>${c.approved?"Approved plan notes":"Proposed plan notes"}</h3>${piList(c.report.changes.map(x=>x.work+" · "+x.update))}`:""}
+        ${c.stage==="reported"&&c.report.changes.length?`<form data-pi-form="checkin_approve" data-pi-run="${run.id}" data-pi-checkin="${c.id}">
+          <button class="pi-button pi-secondary">Record notes in PI plan</button></form>`:""}`:""}
+    </li>`).join("")}</ul>
+  </section>`;
+}
+
+function piProgressNotes(run){
+  const notes=(run.checkins||[]).filter(c=>c.approved).flatMap(c=>c.report.changes);
+  return notes.length?`<section class="panel pi-panel"><h2>Approved progress notes</h2>${piList(notes.map(x=>x.work+" · "+x.update))}</section>`:"";
+}
+
+function piPlan(run){
+  const plan=run.draft;
+  if(!plan) return `<section class="panel pi-panel"><h2>PI plan</h2><p class="mut">The PO will draft the plan after gathering team input.</p></section>`;
+  const votes=run.people.filter(p=>p.vote);
+  const confidence=votes.length?votes.reduce((n,p)=>n+p.vote.score,0)/votes.length:null;
+  const canPublish=run.stage==="review"&&!plan.questions.length&&votes.length===run.people.length&&confidence>=3;
+  const day=d=>calendarFormat(d,{day:"numeric",month:"short"});
+  return `<section class="panel pi-panel">
+    <div class="section-title"><h2>PI plan</h2>${chip(run.stage==="published"?"Founder approved":"Draft",run.stage==="published"?"teal":"violet")}</div>
+    <p class="sm mut">Confidence votes ${votes.length} of ${run.people.length}${confidence!==null?` · Average ${confidence.toFixed(1)}/5`:""}</p>
+    ${plan.questions.length?`<div class="pi-questions"><h3>Founder decisions needed</h3>${piList(plan.questions)}</div>`:""}
+    <form data-pi-form="publish" data-pi-run="${run.id}" data-pi-version="${run.version}">
+      <h3>PI objectives</h3>
+      <ul class="pi-results">${plan.objectives.map((o,i)=>`<li><strong>${esc(o.outcome)}</strong>
+        <div class="sm mut">${esc(o.measure)} · ${esc(o.commitment)}</div>
+        ${run.published?`<div class="sm">Business value ${run.published.values[i]}/10</div>`:
+          canPublish?`<label class="sm">Business value <input name="value" type="number" min="1" max="10" required></label>`:""}
+      </li>`).join("")}</ul>
+      <div class="pi-two"><div><h3>Capacity</h3><p>${esc(plan.capacity)}</p></div><div><h3>Planned load</h3><p>${esc(plan.load)}</p></div></div>
+      <h3>Sprint planning board</h3>
+      <ul class="pi-results">${plan.board.map(item=>`<li><strong>${esc(item.work)}</strong>
+        <div class="sm mut">${esc(item.sprint)} · ${esc(item.owner)}</div>
+        ${item.dependencies.length?`<div class="sm">Dependencies</div>${piList(item.dependencies)}`:""}
+      </li>`).join("")}</ul>
+      <details class="pi-section"><summary>ROAM risks (${plan.risks.length})</summary><ul class="pi-results">
+        ${plan.risks.map(r=>`<li>${chip(r.disposition,"violet")} <strong>${esc(r.risk)}</strong><div class="sm mut">${esc(r.owner)} · ${esc(r.action)}</div></li>`).join("")}
+      </ul></details>
+      <h3>Calendar changes</h3>
+      ${plan.preview.length?`<ul class="pi-results">${plan.preview.map(e=>`<li><strong>${esc(e.title)}</strong>
+        <div class="sm mut">${e.previous_start?`${day(e.previous_start)}${e.previous_end!==e.previous_start?` to ${day(e.previous_end)}`:""} → `:""}
+        ${day(e.start)}${e.end!==e.start?` to ${day(e.end)}`:""}${e.time?` · ${esc(e.time)}`:""} · ${e.programme?esc(run.name):"Shared ceremony"}</div>
+      </li>`).join("")}</ul>`:'<p class="sm mut">No calendar changes proposed.</p>'}
+      ${canPublish?`<button class="pi-button" type="submit">Approve and publish</button>`:
+        run.stage==="published"?routeLink("calendar",null,"Open Calendar","pi-button"):
+        '<p class="sm mut">Publishing opens after founder questions are resolved and all confidence votes are in, with an average of at least 3.</p>'}
+    </form>
+  </section>`;
+}
+
+function piFounder(run){
+  return `<section class="panel pi-panel"><h2>Founder decisions</h2>
+    ${run.decisions.length?`<ul class="pi-results">${run.decisions.map(d=>`<li>${esc(d.note)}</li>`).join("")}</ul>`:
+      '<p class="sm mut">The PO can bring priorities, scope and capacity trade-offs here.</p>'}
+    ${run.stage!=="published"?`<form data-pi-form="${run.draft?"rework":"decision"}" data-pi-run="${run.id}" data-pi-version="${run.version}">
+      <label class="sm">Decision or guidance<textarea name="note" rows="3" maxlength="1000" required></textarea></label>
+      <button class="pi-button pi-secondary" type="submit">${run.draft?"Send back to PO":"Record decision for PO"}</button>
+    </form>`:""}
+  </section>`;
+}
+
+function piPage(teamId,quarter){
+  const team=(P.teams||[]).find(t=>t.id===teamId);
+  if(!team) return '<h1>PI Planning</h1><p>Choose a programme from Teams.</p>';
+  const selected=piState.selected?.[team.id];
+  const runs=(piState.runs||[]).filter(r=>r.team===team.id);
+  const run=runs.find(r=>r.quarter===quarter)||runs.find(r=>r.id===selected)||runs.at(-1);
+  const po=team.named.find(p=>p.role==="Product Owner");
+  const coordinator=run?.people.find(p=>p.role==="Product Owner");
+  const available=piQuarters().filter(q=>!runs.some(r=>r.quarter===q));
+  return `<p>${routeLink("teams","pi-planning","← PI Planning")} <span class="mut">·</span> ${routeLink("teams",team.id,team.name+" team")}</p>
+    <div class="section-title"><h1>PI Planning</h1>${PI_LOCAL?`<button type="button" class="pi-button pi-secondary" data-pi-refresh>Refresh run</button>`:""}</div>
+    <p class="sub">${esc(team.name)}${po?` · PO coordination by ${esc(po.name)}`:" · Product Owner needed"}</p>
+    <div id="pi-notice" class="pi-notice" role="status">${esc(piState.error||piState.message)}</div>
+    ${!PI_LOCAL?'<div class="panel pi-panel"><h2>Open the local planning dashboard</h2><p class="mut">Start the local planner to run PI Planning and exchange prompts with your bots.</p><code>python3 -I pm/pi_server.py</code></div>':`
+      ${piState.runs===null?'<p class="mut">Loading planning runs…</p>':`
+        <div class="pi-run-bar">
+          ${po&&available.length?`<form data-pi-form="start" data-pi-team="${esc(team.id)}">
+            <label class="sm">Quarter <select name="quarter">${available.map(q=>`<option>${q}</option>`).join("")}</select></label>
+            <button class="pi-button" type="submit">Start planning run</button>
+          </form>`:""}
+          ${runs.length?`<label class="sm">Planning run <select id="pi-run-select" data-pi-team="${esc(team.id)}">
+            ${runs.map(r=>`<option value="${r.id}"${r===run?" selected":""}>${esc(r.quarter)} · ${PI_STAGES[r.stage]}</option>`).join("")}
+          </select></label>`:""}
+        </div>`
+      }
+      ${piState.invite?.run===run?.id&&piState.invite?`<div class="panel pi-panel" id="pi-invite">
+        <h2>Bot inbox invitation</h2><p class="sm mut">Give this invitation to ${esc(piState.invite.name)}. It grants access to this participant’s inbox.</p>
+        <textarea readonly rows="4" aria-label="Bot inbox invitation">${esc(piState.invite.note)}</textarea>
+        <button type="button" class="pi-button pi-secondary" data-pi-dismiss>Close invitation</button>
+      </div>`:""}
+      ${run?`<div class="section-title pi-run-title"><h2>${esc(run.quarter)}</h2>${chip(PI_STAGES[run.stage],"teal")}</div>
+        ${run.stage==="briefing"&&coordinator&&!coordinator.connected?`<div class="panel pi-panel">
+          <h2>Connect the coordinating PO</h2><p class="sm mut">The PO receives the brief first and opens the breakout for this team.</p>
+          <button class="pi-button" type="button" data-pi-connect="${coordinator.id}" data-pi-run="${run.id}">${coordinator.invited?"Replace PO invitation":"Connect PO bot"}</button></div>`:""}
+        <div class="pi-layout"><div>${piCheckins(run)}${piPlan(run)}${piProgressNotes(run)}${piFounder(run)}</div>${piPeople(run)}</div>`:
+        piState.runs!==null?`<div class="panel pi-panel"><h2>Planning readiness</h2><p class="mut">${po?"Start a run to queue the PO brief. Connect the PO bot to its local inbox so it can coordinate the breakout.":"Team setup needs a named Product Owner before a run can start."}</p></div>`:""}`
+    }`;
+}
+
+function piRedraw(){
+  const [page,team,section,quarter]=location.hash.slice(2).split("/");
+  if(page!=="teams") return;
+  const id=team?decodeURIComponent(team):undefined;
+  $("#main").innerHTML=section==="pi"?piPage(id,quarter):teams(id,section);
+  if(PI_LOCAL&&section!=="pi")void showTeamWork();
+}
+
+async function piRequest(endpoint,body){
+  const response=await fetch("/api/pi/"+endpoint,body?{
+    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)
+  }:{});
+  const data=await response.json();
+  if(!response.ok) throw Error(data.error||"The local planner is unavailable.");
+  return data;
+}
+
+async function piLoad(){
+  if(!PI_LOCAL||piState.busy) return;
+  piState.busy=true;
+  try {
+    piState.runs=(await piRequest("runs")).runs;
+    piState.error="";
+  } catch(error){ piState.error=error.message; }
+  finally { piState.busy=false; piRedraw(); }
+}
+
+async function piSend(body){
+  if(piState.busy) return;
+  piState.busy=true;
+  try {
+    const data=await piRequest("runs",body);
+    if(body.action==="start_quarter"){
+      piState.runs=data.runs;
+      piState.error="";
+      piState.message=data.count?`PO brief queued for ${data.count} ${data.count===1?"team":"teams"}.`:"No additional teams are ready this quarter.";
+      piState.quarter=body.quarter;
+      piRedraw();
+      return;
+    }
+    const run=data.run;
+    piState.runs=[...(piState.runs||[]).filter(r=>r.id!==run.id),run].sort((a,b)=>a.created.localeCompare(b.created));
+    piState.selected={...piState.selected,[run.team]:run.id};
+    if(data.token){
+      const person=run.people.find(p=>p.id===body.person);
+      piState.invite={run:run.id,name:person.name,note:`PI Planning inbox for ${person.name}. Read your task with GET ${location.origin}/api/pi/bot using the Authorization header Bearer ${data.token}. POST JSON to the same endpoint using your current version. Keep the token private. Follow the task and protocol returned by the inbox.`};
+    }
+    piState.error="";
+    piState.message=body.action==="publish"?"PI plan published to Calendar.":body.action==="start"?"The PO briefing is queued.":body.action==="checkin_start"?"Request queued for the PO.":body.action==="checkin_approve"?"Progress notes recorded in the PI plan.":"";
+    if(data.calendar) CAL=data.calendar;
+    piRedraw();
+    if(data.token) $("#pi-invite textarea")?.select();
+    else $("#pi-notice")?.scrollIntoView({block:"nearest"});
+  } catch(error){
+    piState.error=error.message;
+    if($("#pi-notice")) $("#pi-notice").textContent=error.message;
+  } finally { piState.busy=false; }
+}
+
+/* ---------- Settings ---------- */
+const promptSettings={repository:PI_LOCAL?null:D.prompt_repository,loading:false,error:""};
+const PROMPT_LABELS={standup:"Stand-up","sprint-planning":"Sprint Planning","backlog-refinement":"Backlog Refinement","sprint-review":"Sprint Review","sprint-retrospective":"Sprint Retrospective"};
+
+function connectionPage(){
+  const id=location.hash.split("/")[3];
+  const team=P.teams.find(t=>t.id===id)||P.teams[0];
+  queueMicrotask(()=>connectionPanel(team));
+  return `
+    <div class="team-switch">${P.teams.map(t=>`<a href="#/settings/connections/${esc(t.id)}" ${t.id===team.id?'aria-current="true"':''}>${esc(t.name)}</a>`).join("")}</div>
+    <section id="connections" class="sp"><div role="status" class="mut">Checking connections…</div></section>`;
+}
+function connectionPanel(team){
+  const root=$("#connections");
+  if(!root||root.dataset.ready)return;
+  root.dataset.ready="yes";
+  const stamp=v=>v?new Date(v).toLocaleString("en-GB",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",second:"2-digit"}):"—";
+  const button=(action,text)=>`<button type="button" class="pi-button pi-secondary" data-operation="${action}">${text}</button>`;
+  let timer,loading=false;
+  async function load(body){
+    if(!root.isConnected||loading)return;
+    loading=true;
+    clearTimeout(timer);
+    try{
+      const d=await piRequest("connections?team="+encodeURIComponent(team.id),body?{...body,team:team.id}:undefined);
+      if(!root.isConnected)return;
+      const grid="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:12px";
+      root.innerHTML=`<article class="spbox"><div class="section-title"><h2>Delivery · ${d.queue.length} pending</h2>
+       <a href="#/sprints/${esc(team.id)}">Sprint planning ↗</a></div>
+       ${d.queue.map(q=>`<div class="section-title" data-job="${esc(q.id)}"><span>${esc(q.name)} · ${esc(q.kind)}</span><span>${esc(q.status)} ${q.retry?button("retry","Retry"):""}</span></div>${q.problem?`<small>${esc(q.problem)}</small>`:""}`).join("")||'<span class="mut">No pending requests</span>'}</article>
+       <div class="section-title"><h2>Team directory</h2>${d.checking?"Checking…":button("discover","Discover & test")}</div>
+       <p class="mut">Last check ${stamp(d.checked)} · Discovery checks enrolled connections and exact local roster matches.</p>
+       <div style="${grid}">${d.people.map(p=>`<article class="spbox" style="margin:0;overflow-wrap:anywhere" data-name="${esc(p.name)}">
+         <small>${esc(p.role)} · ${esc(p.provider)}</small><h3>${esc(p.name)}</h3>
+         ${chip(p.paused?"Paused":p.link,(p.verified||p.link==="Reachable")&&!p.paused?"teal":"amber")}
+         ${p.reference?`<p class="mut">${esc(p.activity)} · ID <code>${esc(p.reference)}</code></p>`:""}
+         <p class="mut">${p.last?"Last inbox read "+stamp(p.last):"Session · "+esc(p.activity)}</p>
+         ${p.candidate?`<div data-candidate="${esc(p.candidate)}">${button("connect","Connect matching Claude session")}<p class="mut">Starts paused</p></div>`:""}
+         ${p.enabled?`<details><summary>Delivery settings</summary><p>${button(p.paused?"enable":"pause",p.paused?"Resume":"Pause")} Future requests only</p>
+         <label>Daily hours for new assignments <input type="number" value="${Number(p.limit)}" min="1" max="24" style="width:5em"></label> ${button("capacity","Save")}</details>`:""}
+       </article>`).join("")||'<p>Connect the team PO in PI Planning to load the roster.</p>'}</div>
+       <article class="spbox"><h2>Recent activity</h2>${d.history.map(a=>`<p><small>${stamp(a.at)}</small> · ${esc(a.name)} · ${esc(a.kind)} · ${esc(a.status)}</p>`).join("")||"No delivery events recorded yet."}</article>`;
+      timer=setTimeout(function poll(){if(!root.isConnected)return;if(root.querySelector("details[open]"))timer=setTimeout(poll,3000);else load()},d.checking?1500:15000);
+    }catch(err){root.textContent=err.message;timer=setTimeout(()=>load(),6000)}
+    finally{loading=false}
+  }
+  root.onclick=e=>{
+    const btn=e.target.closest("[data-operation]");
+    if(!btn)return;
+    const card=btn.closest("[data-name]");
+    load({action:btn.dataset.operation,token:btn.closest("[data-candidate]")?.dataset.candidate,name:card?.dataset.name,job:btn.closest("[data-job]")?.dataset.job,hours:Number(card?.querySelector("input")?.value)});
+  };
+  load();
+}
+
+let settingsReturn="#/overview";
+function settings(){
+  const [, ,requested,teamId]=location.hash.split("/");
+  const area=PI_LOCAL&&["authority","connections"].includes(requested)?requested:"prompts";
+  const team=P.teams.find(t=>encodeURIComponent(t.id)===teamId)||P.teams[0];
+  const suffix=team?"/"+encodeURIComponent(team.id):"";
+  const sections=[["prompts","Prompt Repository","list"],["authority","Delegated Authority","shield"],["connections","Agent Connections","users"]];
+  const key=Object.hasOwn(PROMPT_LABELS,requested)?requested:null;
+  const label=PROMPT_LABELS[key];
+  const selected=promptSettings.repository?.[key];
+  const title=sections.find(([id])=>id===area)[1];
+  const menu=sections.filter(([id])=>PI_LOCAL||id==="prompts").map(([id,name,icon])=>
+    `<a href="#/settings/${id}${suffix}" ${area===id?'aria-current="page"':""}>${strategyIcon(icon)}${name}</a>`).join("");
+  const shell=content=>`<div class="preferences">
+    <nav class="pref-menu" aria-label="Settings sections">
+      <div class="pref-top"><h1>Settings</h1><a aria-label="Close settings" title="Back to Progrello" href="${esc(settingsReturn)}">×</a></div>
+      ${menu}
+    </nav>
+    <section class="pref-content"><h2 class="pref-title">${title}</h2>${content}</section>
+  </div>`;
+  if(area==="authority")return shell(authorityPage(team));
+  if(area==="connections")return shell(connectionPage());
+  if(!key)return shell(`<h3 class="pref-group">Sprint ceremonies</h3>
+    ${Object.entries(PROMPT_LABELS).map(([id,name])=>`<a class="pref-row" href="#/settings/${id}${suffix}">${name}<span aria-hidden="true">›</span></a>`).join("")}`);
+  return shell(`<section class="prompt-editor" aria-labelledby="prompt-settings-title">
+        <a class="pref-back" href="#/settings/prompts${suffix}">← All ceremonies</a>
+        <h3 id="prompt-settings-title">${label}</h3>
+        ${selected?`<form data-prompt-editor="${key}">
+          <textarea aria-label="${label} prompt" name="prompt" maxlength="3200" rows="8" required${PI_LOCAL?"":" disabled"}>${esc(selected.prompt)}</textarea>
+          ${PI_LOCAL?`<div class="row">
+            <button type="button" class="pi-button pi-secondary" data-generate-prompt>Generate prompt</button>
+            <button type="submit" class="pi-button">Save prompt</button>
+          </div>`:'<p class="sm mut">Open the local Progrello dashboard to edit prompts.</p>'}
+          <p class="sm mut prompt-save-status" role="status"></p>
+        </form>`:`<p class="sm mut" role="status">${esc(promptSettings.error||"Loading the prompt repository…")}</p>
+          ${promptSettings.error?`<button class="pi-button pi-secondary" type="button" data-prompt-retry>Try again</button>`:""}`}
+      </section>`);
+}
+
+async function loadPrompts(){
+  if(!PI_LOCAL||promptSettings.loading) return;
+  promptSettings.loading=true;
+  try{
+    promptSettings.repository=await piRequest("prompts");
+    promptSettings.error="";
+  }catch(error){ promptSettings.error=error.message; }
+  finally{
+    promptSettings.loading=false;
+    if(st.tab==="settings"&&!["authority","connections"].includes(location.hash.split("/")[2])) $("#main").innerHTML=settings();
+  }
+}
+
+async function saveCeremonyPrompt(form){
+  const editor=form.elements.namedItem("prompt");
+  const status=form.querySelector("[role=status]");
+  const button=form.querySelector("button[type=submit]");
+  const generate=form.querySelector("[data-generate-prompt]");
+  button.disabled=true;
+  generate.disabled=true;
+  status.textContent="Saving…";
+  try{
+    const key=form.dataset.promptEditor;
+    promptSettings.repository=await piRequest("prompts",{key,prompt:editor.value});
+    editor.value=promptSettings.repository[key].prompt;
+    status.textContent="Saved. New "+PROMPT_LABELS[key]+" handoffs will use this prompt.";
+  }catch(error){ status.textContent=error.message; }
+  finally{ button.disabled=false; generate.disabled=false; }
+}
+
+async function generateCeremonyPrompt(form){
+  const editor=form.elements.namedItem("prompt");
+  const status=form.querySelector("[role=status]");
+  const save=form.querySelector('button[type="submit"]');
+  const generate=form.querySelector("[data-generate-prompt]");
+  editor.readOnly=true;
+  save.disabled=true;
+  generate.disabled=true;
+  status.textContent="Generating a draft with the local model…";
+  try{
+    const {job}=await piRequest("prompts/generate",{key:form.dataset.promptEditor,prompt:editor.value.trim()});
+    let draft;
+    do{
+      await new Promise(resolve=>setTimeout(resolve,500));
+      if(!form.isConnected) return;
+      draft=await piRequest("prompts/generate?job="+encodeURIComponent(job));
+    }while(draft.status==="generating");
+    editor.value=draft.prompt;
+    status.textContent="Draft ready. Edit it, then select Save prompt.";
+    editor.focus();
+  }catch(error){ status.textContent=error.message; }
+  finally{
+    editor.readOnly=false;
+    save.disabled=false;
+    generate.disabled=false;
+  }
+}
+
+/* ---------- router ---------- */
+/*__SPRINT_JS__*/
+/*__AUTHORITY_JS__*/
+const pages={sprints,overview,strategy,streams,teams,backlog,roadmap,calendar,flow,risks,settings};
+const detailsPages={epic:epicPage,capability:capabilityPage,feature:featPage,story:storyPage,task:taskPage,stream:streamProfile};
+
+function render(moveFocus=false){
+  const legacy=location.hash.match(/^#\/settings\/authority\/([^/]+)\/([^/]+)(\/team)?$/);
+  if(legacy)history.replaceState(null,"",legacy[3]?"#/settings/authority/"+legacy[1]:"#/sprints/"+legacy[1]+"/"+legacy[2]+"/settings/authority");
+  const [page,encodedId,section,quarter]=(location.hash.startsWith("#/")?location.hash.slice(2):"overview").split("/");
+  let id;
+  try { id=encodedId&&decodeURIComponent(encodedId); } catch { id=undefined; }
+  const isDetail=Object.hasOwn(detailsPages,page);
+  const previousTab=st.tab;
+  st.tab=isDetail?(page==="stream"?"streams":"backlog"):Object.hasOwn(pages,page)?page:"overview";
+  if(!isDetail&&page==="backlog"&&Object.hasOwn(VS,id)&&(moveFocus||previousTab!=="backlog")){
+    st.f={vs:id};
+  }
+  if(st.tab==="streams"&&id) {
+    if(Object.hasOwn(VS,id)) st.streamView="development";
+    if(Object.hasOwn(OS,id)) st.streamView="operational";
+  }
+  const isPI=page==="teams"&&section==="pi";
+  const main=$("#main");
+  for(const branch of main.querySelectorAll("[data-backlog-branch]")){
+    const id=branch.dataset.backlogBranch;
+    if(branch.open) st.backlogOpen.add(id); else st.backlogOpen.delete(id);
+  }
+  document.body.classList.toggle("in-settings",st.tab==="settings");
+  main.innerHTML=isDetail?detailsPages[page](id):st.tab==="teams"?(isPI?piPage(id,quarter):teams(id,section)):pages[st.tab]();
+  if(st.tab==="teams"&&PI_LOCAL)void showTeamWork();
+  if(st.tab==="teams"&&PI_LOCAL&&piState.runs===null) void piLoad();
+  if(st.tab==="settings"&&PI_LOCAL&&!["authority","connections"].includes(location.hash.split("/")[2])&&!promptSettings.repository&&!promptSettings.error) void loadPrompts();
+  if(moveFocus) main.focus({preventScroll:true});
+  head();
+  showMailStatus();
+  const target=page==="stream"&&section==="risks"?$("#stream-profile-risks"):
+    page==="teams"&&section==="ceremonies"?$("#team-ceremony-settings"):
+    page!=="settings"&&!isDetail&&id?document.getElementById(id):null;
+  if(target){
+    for(let parent=target;parent;parent=parent.parentElement){
+      if(parent instanceof HTMLDetailsElement) parent.open=true;
+    }
+    target.tabIndex=-1;
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:"start"});
+  }else if(moveFocus){
+    window.scrollTo(0,0);
+  }
+}
+$("#main").addEventListener("click",event=>{
+  if(event.target.closest("[data-prompt-retry]")){ void loadPrompts(); return; }
+  const generate=event.target.closest("[data-generate-prompt]");
+  if(generate){ void generateCeremonyPrompt(generate.form); return; }
+  const invite=event.target.closest("[data-pi-connect]");
+  if(invite){
+    void piSend({action:"connect",run:invite.dataset.piRun,person:invite.dataset.piConnect});
+    return;
+  }
+  if(event.target.closest("[data-pi-refresh]")){ void piLoad(); return; }
+  if(event.target.closest("[data-pi-dismiss]")){ piState.invite=null; piRedraw(); return; }
+  const calendarDay=event.target.closest("[data-calendar-day]")?.dataset.calendarDay;
+  const calendarNav=event.target.closest("[data-calendar-nav]")?.dataset.calendarNav;
+  if(calendarDay||calendarNav){
+    const today=calendarToday().slice(0,7);
+    if(calendarDay){
+      calendarState.day=calendarState.day===calendarDay?null:calendarDay;
+    }else{
+      const month=calendarState.month||today;
+      if(calendarNav!=="clear") calendarState.month=calendarNav==="today"?today:calendarShift(month,calendarNav==="next"?1:-1);
+      calendarState.day=null;
+    }
+    calendarRedraw(calendarDay?`[data-calendar-day="${calendarDay}"]`:
+      calendarNav==="clear"?"#calendar-month":`[data-calendar-nav="${calendarNav}"]`);
+    return;
+  }
+  const streamView=event.target.closest("[data-stream-view]")?.dataset.streamView;
+  if(streamView){
+    st.streamView=streamView;
+    document.querySelectorAll("[data-stream-view]").forEach(button=>{
+      button.setAttribute("aria-pressed",String(button.dataset.streamView===streamView));
+    });
+    $("#streams-description").textContent=STREAM_HINTS[streamView];
+    $("#streams-lanes").innerHTML=streamLanes();
+    return;
+  }
+  const streamStep=event.target.closest("[data-stream-step]");
+  const closeStreamStep=event.target.closest("[data-close-stream-step]");
+  if(streamStep||closeStreamStep){
+    const lane=event.target.closest(".stream-lane");
+    const stream=VS[lane.id]||OS[lane.id];
+    const detail=lane.querySelector(".stream-step-detail");
+    const previous=lane.querySelector("[data-stream-step][aria-pressed='true']");
+    const step=streamStep&&stream.flow?.steps[Number(streamStep.dataset.streamStep)];
+    const show=Boolean(step&&streamStep!==previous);
+    previous?.setAttribute("aria-pressed","false");
+    detail.hidden=!show;
+    detail.innerHTML=show?valueStreamStep(step):"";
+    if(show){
+      streamStep.setAttribute("aria-pressed","true");
+      detail.querySelector("h3").focus({preventScroll:true});
+      detail.scrollIntoView({block:"nearest"});
+    }else if(closeStreamStep){
+      previous?.focus();
+    }
+    return;
+  }
+  const strategyView=event.target.closest("[data-strategy-view]")?.dataset.strategyView;
+  if(strategyView){
+    st.strategyView=strategyView;
+    st.strategySelected=null;
+    document.querySelectorAll("[data-strategy-view]").forEach(button=>{
+      button.setAttribute("aria-pressed",String(button.dataset.strategyView===strategyView));
+    });
+    $("#strategy-visual").innerHTML=strategyVisual();
+    return;
+  }
+  const strategyShape=event.target.closest("[data-strategy-kind]");
+  const closeStrategy=event.target.closest("[data-close-strategy]");
+  if(strategyShape||closeStrategy){
+    const active=$("#strategy-visual [aria-pressed='true']");
+    const detail=$("#strategy-selection");
+    const show=Boolean(strategyShape&&strategyShape!==active);
+    active?.setAttribute("aria-pressed","false");
+    st.strategySelected=show?{kind:strategyShape.dataset.strategyKind,id:strategyShape.dataset.strategyKey}:null;
+    detail.hidden=!show;
+    detail.innerHTML=show?strategySelection():"";
+    if(show){
+      strategyShape.setAttribute("aria-pressed","true");
+      detail.querySelector("h2")?.focus({preventScroll:true});
+      detail.scrollIntoView({block:"nearest"});
+    }else if(closeStrategy){
+      active?.focus({preventScroll:true});
+      active?.scrollIntoView({block:"nearest"});
+    }
+    return;
+  }
+  const roadmapToggle=event.target.closest("[data-roadmap-toggle]");
+  if(roadmapToggle){
+    const id=roadmapToggle.dataset.roadmapToggle;
+    const group=document.getElementById(roadmapToggle.getAttribute("aria-controls"));
+    const expand=group.hidden;
+    group.hidden=!expand;
+    roadmapToggle.setAttribute("aria-expanded",String(expand));
+    if(expand) st.roadmapOpen.add(id); else st.roadmapOpen.delete(id);
+    return;
+  }
+  if(event.target.closest(".launch-brief")){showBrief();return;}
+  const view=event.target.closest("[data-overview-view]")?.dataset.overviewView;
+  if(view){
+    st.overviewView=view;
+    document.querySelectorAll("[data-overview-view]").forEach(button=>{
+      button.setAttribute("aria-pressed",String(button.dataset.overviewView===view));
+    });
+    $("#overview-visual").innerHTML=overviewVisual(P.epics.filter(e=>e.kanban_state!=="Done"));
+    return;
+  }
+  const epic=E[event.target.closest("[data-overview-epic]")?.dataset.overviewEpic];
+  if(epic){
+    st.overviewEpic=st.overviewEpic===epic.id?null:epic.id;
+    document.querySelectorAll("[data-overview-epic]").forEach(button=>{
+      button.setAttribute("aria-pressed",String(button.dataset.overviewEpic===st.overviewEpic));
+    });
+    $("#overview-epic-detail").innerHTML=overviewEpicDetail(E[st.overviewEpic]);
+    return;
+  }
+  if(event.target.closest("[data-inbox]")){
+    renderInbox();
+    $("#inbox").showModal();
+  }
+});
+$("#main").addEventListener("change",event=>{
+  if(event.target.id==="team-pi-quarter"){
+    piState.quarter=event.target.value;
+    piState.message="";
+    piRedraw();
+    $("#team-pi-quarter")?.focus();
+    return;
+  }
+  if(event.target.id==="pi-run-select"){
+    piState.invite=null;
+    piState.selected={...piState.selected,[event.target.dataset.piTeam]:event.target.value};
+    const url=piHref(event.target.dataset.piTeam);
+    if(location.hash!==url) history.replaceState(null,"",url);
+    piRedraw();
+    $("#pi-run-select")?.focus();
+    return;
+  }
+  if(event.target.id==="calendar-programme"){
+    calendarState.programme=event.target.value;
+    calendarState.day=null;
+    calendarRedraw("#calendar-programme");
+    return;
+  }
+  const filter=event.target.dataset.filter;
+  if(filter){
+    st.f[filter]=event.target.value;
+    render();
+    $(`[data-filter="${filter}"]`).focus();
+  }
+});
+async function teamSaveCeremonies(form){
+  const output=form.querySelector("[role=status]");
+  const button=form.querySelector("button[type=submit]");
+  button.disabled=true;
+  const data=new FormData(form);
+  const rules=Object.fromEntries(Object.keys(CAL.team_defaults||{}).map(kind=>
+    [kind,{slot:data.get(kind+"-slot"),time:data.get(kind+"-time")}]));
+  try{
+    const team=form.dataset.teamCeremonies;
+    const avoid_clashes=data.has("avoid-clashes");
+    CAL=await piRequest("ceremonies",{team,rules,avoid_clashes});
+    output.textContent="Saved. The team’s Calendar updates from the next sprint.";
+    form.querySelector("[data-ceremony-clash-notice]").innerHTML=avoid_clashes?ceremonyClashNotice(CAL.clash_adjustments?.[team]):"";
+  }catch(error){ output.textContent=error.message; }
+  finally{ button.disabled=false; }
+}
+
+$("#main").addEventListener("submit",event=>{
+  const promptEditor=event.target.closest("[data-prompt-editor]");
+  if(promptEditor){
+    event.preventDefault();
+    void saveCeremonyPrompt(promptEditor);
+    return;
+  }
+  const settings=event.target.closest("[data-team-ceremonies]");
+  if(settings){
+    event.preventDefault();
+    void teamSaveCeremonies(settings);
+    return;
+  }
+  const form=event.target.closest("[data-pi-form]");
+  if(!form) return;
+  event.preventDefault();
+  const data=new FormData(form,event.submitter);
+  const body={action:form.dataset.piForm,run:form.dataset.piRun,version:Number(form.dataset.piVersion)};
+  if(body.action==="start"){ body.team=form.dataset.piTeam; body.quarter=data.get("quarter"); }
+  else if(body.action==="start_quarter") body.quarter=data.get("quarter");
+  else if(body.action==="publish") body.values=data.getAll("value").map(Number);
+  else if(body.action==="checkin_start"){ body.kind=data.get("kind"); body.note=data.get("note"); }
+  else if(body.action==="checkin_approve") body.checkin=form.dataset.piCheckin;
+  else body.note=data.get("note");
+  void piSend(body);
+});
+if(PI_LOCAL) void piRequest("calendar").then(data=>{
+  CAL=data;
+  if(st.tab==="calendar") calendarRedraw("#calendar-month");
+  else if(st.tab==="teams"&&!location.hash.includes("/pi")&&!location.hash.endsWith("/ceremonies")) piRedraw();
+}).catch(()=>{});
+let mailStatus;
+function showMailStatus(){
+  if(!PI_LOCAL||!mailStatus)return;
+  const alert=$("#mail-alert");
+  const alerts=Object.entries(mailStatus.teams||{}).filter(([,item])=>item.alert);
+  alert.textContent=mailStatus.offline?"Mailbox monitor offline":
+    alerts.map(([,item])=>item.name+" · "+item.label).join("  |  ");
+  alert.href="#/teams/"+(alerts[0]?.[0]||"");
+  const stamp=value=>value?new Date(value).toLocaleString("en-GB",{timeZone:"Europe/London",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"No check recorded";
+  for(const node of document.querySelectorAll("[data-po-health]")){
+    const item=mailStatus.teams?.[node.dataset.poHealth];
+    if(!item)continue;
+    node.innerHTML=chip(item.label,item.alert?"red":item.label==="On demand"?"teal":"slate")+
+      ` <span class="sm mut">${item.pending} pending · Last PO read ${stamp(item.last)} (London) ${esc(item.source||"")} ${esc(item.problem||"")}</span>`;
+  }
+}
+async function refreshMailStatus(){
+  try{
+    const response=await fetch("/api/pi/monitor",{signal:AbortSignal.timeout(8000)});
+    if(!response.ok)throw Error();
+    mailStatus=await response.json();
+  }catch{
+    mailStatus={...mailStatus,offline:true};
+  }
+  showMailStatus();
+  setTimeout(refreshMailStatus,mailStatus.offline?10000:30000);
+}
+if(PI_LOCAL){
+  void refreshMailStatus();
+  setInterval(()=>{if(st.tab==="overview"&&!document.hidden)void showPOWork()},60000);
+}
+let lightMode=false;
+try{lightMode=localStorage.getItem("progrello-theme")==="light"}catch{}
+setAppearance(lightMode);
+$("#appearance").onclick=()=>{
+  lightMode=!lightMode;
+  setAppearance(lightMode);
+  try{localStorage.setItem("progrello-theme",lightMode?"light":"dark")}catch{}
+};
+window.addEventListener("hashchange",event=>{
+  const from=new URL(event.oldURL).hash;
+  if(location.hash.startsWith("#/settings")&&from.startsWith("#/")&&!from.startsWith("#/settings")) settingsReturn=from;
+  render(true);
+});
+render();
+</script>
+</body>
+</html>

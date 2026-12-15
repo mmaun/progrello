@@ -1,0 +1,17 @@
+name: Feature request
+description: Describe an improvement or propose a contribution.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve and for whom?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would success look like?
+      description: Include alternatives and any new permissions or data the change would need.
+    validations:
+      required: true

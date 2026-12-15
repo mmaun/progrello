@@ -1,0 +1,89 @@
+# Planning and optional agent connections
+
+Start with the [local demo](README.md). These workflows require additional setup.
+
+## Sprint staffing
+
+During planning, the PO identifies roles needed for the stories and compares them with the Teams roster. Only uniquely named enrolled participants can be asked for availability. Open **Sprint summary → Story owners** to see the lead for every selected story, grouped by epic. Expand **Roles & coverage** or **Team workload** for details. During review, Progrello requests a separate support estimate from an unassigned session recommended by the PO or a volunteer for the same stories. If a session declines, another suitable candidate can be asked. Support estimates stay separate from committed lead hours and grant no execution permissions. Use **Request changes** to ask about extra QA, development or other roles. Suggestions are editable. An additional session needs separate setup and confirmation before its hours count.
+
+An updating readiness card shows prior checks only while the same plan and evidence context still match. Approval stays locked during review.
+
+See [Resolve readiness blockers](READINESS.md) for team review, optional evidence sources and read-only CI checks.
+
+## Optional connectors
+
+This is a single-user prototype. A roster entry alone cannot contact a bot. Managed mode requires local configuration and existing agent sessions. The demo does not install a background service. Agent turns can use paid allowances.
+
+* The read-only planning tools run over standard input/output with `python3 -I pm/planning_tools.py TEAM_ID`. Use the team ID from the portfolio.
+* For managed operation, first connect the PO inbox as described in [PI planning](PI_PLANNING.md). The local operator supplies .private/service.json with independent random entry and session secrets, an ISO UTC since timestamp and an agents object keyed by team ID. Set po_terminal to the worker socket, uid and role for the designated PO. Put member connectors under engineering.members keyed by exact roster name. The worker owns the full local Claude IDs, CLI paths and working directories. See pm/po_monitor.py and pm/connections.py for the configuration and policy checks.
+* Use `python3 -I pm/pi_server.py --managed` and, from another terminal, `python3 -I pm/po_monitor.py open` on port 8765. Advanced adapters include a local A2A subset and a macOS worker. These require operator setup. External interoperability is experimental.
+
+Keep data, generated dashboards, credentials, receipts and session histories private. See [Security](SECURITY.md).
+
+## Sprint Execution Manager
+
+With the managed planner, scheduler and enrolled team connections running, starting an approved sprint queues the PO handoff. Open **Sprint** for the latest status, scope and scrollable PO conversation. Scroll up for planning, assignments, check-ins, daily reports, handoffs and replies. Select **Details** for supporting evidence. Use **Board** for story updates and capacity, or **Settings** for connections, handoffs and autonomous execution. Every eligible team uses the same workflow.
+
+- At kickoff the PO returns instructions for each non-deferred story owner. Only enrolled, unpaused owners receive their stories. The PO and engineers use their paired interactive terminals for planning, check-ins and delivery.
+- Ask your PO on the active board to request updates or reply to a report. Messages persist across refreshes. The scheduler asks for a midpoint report at noon London time on the middle date of the sprint, rounding down for even lengths. If the application is offline, it requests the missed update while the sprint is active. A chat message cannot approve a deployment or edit scope.
+- After the PO opens a scheduled Daily Scrum, refinement, review, retrospective or system demo during the sprint, the manager requests fresh owner updates. The PO receives the previous summary, missing responses and available evidence. The dashboard shows partial reports and outstanding decisions. A scheduled planning reminder never starts another sprint.
+- The manager checks local connection availability and retries failed deliveries with the existing dispatcher. It requests a partial recap after 15 minutes without complete replies. An unavailable worker can reconnect during the round. The next ceremony requests a fresh update. The scheduler must be running, and Claude turns use the connected account's allowance.
+- Acknowledgement alone never starts a story. The manager requires a reported artifact for progress, preserves newer board edits and never automatically marks work Done. Review the submitted artifacts separately. The manager only knows the evidence it receives.
+
+### Pairing a Claude Code terminal
+
+For an installed worker generate an account updater with the PO's exact roster name, terminal name, local reference and web ID. Use the full local session ID when available.
+
+```sh
+python3 -I pm/update_engineering_connector.py Pair.command --live --pair TEAM_ID PO_ROLE TERMINAL_NAME LOCAL_REFERENCE WEB_ID
+```
+
+Run the generated command in the account that owns the live sessions. It backs up existing settings and displays the local terminal IDs. Confirm a replacement only after checking the intended account, name, project folder and ID. A web link alone cannot identify a local process. In **Agent connections** use **Discover & test** to compare the ID prefix. The worker checks the full saved session ID and project before dispatch. Missing, renamed, duplicate, mismatched or busy terminals leave work waiting. Pair explicitly when changing sessions.
+
+Keep each uniquely named Claude Code terminal open in its enrolled working directory. Use `/list-agents` to check local peer availability. The relay uses [Claude Code cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging) to request a visible turn. It sends a notice pointing to private assignment and reply files in the worker’s receipts directory. Review any permission prompts there. The live terminal retains its existing tool permissions. Ordinary check-ins limit work to reading local evidence, preparing drafts and writing the reply. Those instructions do not sandbox the terminal.
+
+A reply is recorded only when the assigned terminal returns the expected story IDs and valid update fields. A pending request, blocked permission or missing session does not count as progress. A live handoff consumes Claude usage for the relay and the recipient. The relay is a separate non-persistent message sender restricted to peer discovery and messaging. It never resumes the PO or an engineer. The live recipient owns the conversation. Earlier forked conversations remain historical data. The planner does not merge their histories or silently reopen them.
+
+### Autonomous execution
+
+Opt in per approved, started sprint through **Enable local work**. A paired live worker v4 is required for engineering. For an existing installation, generate an updater with `python3 -I pm/update_engineering_connector.py Enable.command --live` and run it in the account that owns the paired sessions. Keep terminals open. A missing or busy session waits for the enrolled identity.
+
+The existing planner asks the PO to review eligible work on activation, on a new London date, after board updates or a PO reply, and on explicit recheck. The PO must confirm prerequisites and select the original owner. Deferred, blocked, expired and future work stays out. The planner sends one local assignment at a time and asks the PO to review evidence before moving the story. It records at most one result per story each day. **Pause new work** stops further dispatch. An existing terminal turn can finish.
+
+The engineer receives instructions to inspect locally or prepare changes and offline tests in a private work folder. Open **Work evidence** for file paths and reported results. The connector checks reported files. Human review is still required to establish correctness. The terminal keeps its existing permissions. Use restricted accounts and tool permissions for enforced isolation. Progrello issues no authorization for repository changes, pushes, merges, deployments or rehearsals. These require separate human action.
+
+### Two-way PO updates
+
+In an active sprint open **Settings → Enable PO updates**. Each sprint has its own channel. Generate the v5 updater using the live installation command above and run it as the terminal owner. The existing managed planner detects the update and sends the paired PO one connection test with instructions for that sprint. It does not launch a second PO. Claude may request permission to run the local posting command.
+
+The PO can initiate an update, blocker, question or reported decision from the paired interactive session. The command is specific to the team, PO role and sprint. Use the supplied command followed by the message type and one quoted plain text argument of up to 2,000 characters, or use status alone for pending and received IDs. Avoid confidential material. The helper verifies the sending account, terminal ancestry, local session ID, name and project folder. It requires the default local Claude session registry and a supported local socket peer PID. This is a local pairing check. Keep mutually untrusted operators in separate OS accounts.
+
+The worker queues posts on disk. The planner checks the local queue on its existing clock, normally every 20 seconds, with no model turn for empty checks. After saving each message it acknowledges the unique ID. Replayed IDs have no further effect. Proactive posts appear in the sprint conversation and subsequent replies carry recent PO context. Reported decisions are informational. They cannot grant approvals, lift holds or move stories. A connected channel does not itself keep an idle PO thinking or allow messages from another session.
+
+### Engineering handoffs
+
+On an active two-way sprint, choose **Settings → Enable handoffs**. To include the most recent addressed request, use **Enable & review last request** instead. The planner tells the paired PO which terminals are enrolled. Use one outbox update per recipient, for example `To: QA | What is the latest test result?`. The planner also recognises direct requests such as “Paste this into the QA tab” followed by a colon and the message. It watches only the PO outbox, without reading terminal transcripts.
+
+Routing uses exact team member names and the enrolled session identities. Busy terminals wait. The dashboard records the request, delivery state and acknowledgement. Information goes to a read-only reporting turn, with no execution authority. The rule-based review holds ambiguous recipients, apparent sensitive messages and repeated identical requests. For recognised restricted requests with PR numbers, it sends only a status enquiry referencing those numbers. Keep private data out of handoffs. Release decisions and engineering commands must use the separate approval process. Pause handoffs to stop new dispatches. Existing turns can finish.
+
+### Delegated Authority
+
+Open **Settings → Delegated Authority** and select a team. Confirm the standing policy once for that team. Current and future sprints inherit it. In **Sprint → Settings → Review sprint limits**, you can tighten specific permissions for that sprint. Other permissions follow the team policy, and stricter team rules always win. Choose **Use team policy** to remove sprint limits. Without a confirmed policy, existing dispatch behaviour continues. The proposal alone grants nothing.
+
+Select a permission to inspect its evidence and available settings. Type or dictate short changes such as “Ask me before local coding” or “Block handoffs. Allow check-ins.” The local parser accepts supported phrases and rejects ambiguous changes. Compare the draft with recorded check-ins, handoffs and available assignment records. This is a retrospective classification, not a count of saved approvals. Only the final confirmation applies the rules.
+
+The policy check runs before dispatch to the paired engineer. It covers owner check-ins, informational handoffs, local investigation and private offline coding and tests. It cannot enable a disabled workflow, lift existing holds, create a new terminal or permit external operations. A conditional check-in or handoff requires an eligible assignment that day or a separate decision. Local work still requires the original eligible story, owner, scope and PO prerequisites. Policies do not change terminal tool permissions. GitHub, PRs, deployments, live tests, spending and scope changes remain outside delegated execution.
+
+Open **Sprint → Ask your PO** to review decisions. **Discuss** prepares a question in the composer. Sending it grants nothing. **Decline** records a refusal and queues a reply to the PO. **Approve once** releases a matching policy request. The PO must identify the sprint story and assigned owner, explain the match and confirm prerequisites. **Ask PO to check** requests another assessment without granting approval. A request with no eligible local action offers discussion or decline only.
+
+With two-way handoffs, active autonomous execution and a confirmed policy, new recognised local requests in the PO outbox can trigger a scoped PO assessment. Progrello checks the exact assignment before dispatch. Mixed requests can be assessed for local work alone. Publishing and environment changes remain separate. Detection uses wording and can miss requests or include historical ones. Approval does not imply delivery or completion. The planner never reads unrelated terminal conversations.
+
+Approval applies to the matching request, session, date and policy revision. Pause stops new covered dispatches. Revocation keeps them paused until a replacement policy is confirmed. In-flight work can finish. Decisions are stored locally in data/delegated_authority.json. Keep this file private.
+
+### Keeping founder decisions in sync
+
+Each sprint stores a decision register with its original PO requests, references, outcomes and evidence in private sprint data. The planner checks paired PO updates on collection and during its regular sprint refresh. The PO receives open references at check-ins and in chat. It can return a list of decision reports in `decision_updates` or use its paired outbox with kind `decision`. Use the exact supplied reference. For example, `Decision D-0123456789abcdef | approved | Option A`. For questions without options use `approved` or `declined`. Use `partial | remaining action` or `conflict | reason` when the decision is incomplete or disputed.
+
+A clear reference and confirmed outcome close an informational question. A unique contextual match requests confirmation from the paired PO. Ambiguous or conflicting decisions remain open. No model is invoked for routine matching. Confirmations may use the existing PO allowance. Unreported conversations are invisible to the planner.
+
+In **Sprint → Ask your PO → Already resolved**, choose an outcome and optionally link the matching evidence. **Decision history** shows the original question and updates. Closing a decision never authorises a job, removes a hold or changes scope. A separate execution request still requires its own policy check. Work already underway is unaffected.

@@ -1,0 +1,108 @@
+import unittest,sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import autonomy as a, execution, estimate_worker, po_monitor
+from datetime import datetime
+
+class Autonomous(unittest.TestCase):
+    def setUp(self):
+        self.d=d=datetime.now(a.LONDON).date().isoformat()
+        self.b=b=dict(id='x',team='blue',phase='started',started=d,start=d,end=d,activity=[],version=1,
+            approvals=dict(goal=d,scope=d,capacity=d),plan=dict(members={'Dev':{}},goal='Deliver'),
+            stories=[dict(id='A',owner='Dev',title='First',status='To do',start=d,end=d,acceptance='Works')],
+            execution=dict(rounds={}))
+        self.state=dict(boards=[b])
+        self.item=dict(id='A',owner='Dev',mode='implement',instruction='Fix',ready=True,prerequisites='Ready')
+        a.toggle(b,True,d)
+    def current(self):
+        return next(a.jobs(self.b,self.d))
+    def answer(self,**values):
+        execution.accept(self.state,'blue',self.current(),dict(summary='Checked',**values),[])
+    def plan(self):
+        self.answer(assignments=[self.item])
+    def test_cycle(self):
+        first=self.current()
+        self.plan()
+        work=self.current()
+        self.assertEqual(work['member'],'Dev')
+        self.answer(story='A',outcome='review',work_files=['result.patch'],tests='passed',evidence='Output')
+        self.assertEqual(self.b['stories'][0]['status'],'To do')
+        self.assertEqual(len(set(map(po_monitor.event_id,[first,work,self.current()]))),3)
+        self.answer(verdict='review')
+        self.assertEqual(self.b['stories'][0]['status'],'In review')
+        self.assertFalse(a.sync(self.b,self.d))
+    def test_hold(self):
+        self.b['stories'][0]['status']='Blocked'
+        a.sync(self.b,self.d)
+        self.assertEqual(a.payload(self.b,self.current(),self.d)['candidates'],[])
+        with self.assertRaises(ValueError):self.plan()
+        self.answer(assignments=[])
+        self.assertFalse(list(a.jobs(self.b,self.d)))
+    def test_scope(self):
+        for k,v in [('owner','Other'),('mode','push'),('ready',False)]:
+            with self.assertRaises(ValueError):self.answer(assignments=[dict(self.item,**{k:v})])
+        self.plan()
+        event=self.current()
+        self.b['approvals'].clear()
+        with self.assertRaises(ValueError):a.payload(self.b,event,self.d)
+        self.assertTrue(a.sync(self.b,self.d))
+        self.assertFalse(self.b['execution']['autonomy']['enabled'])
+    def test_worker(self):
+        self.plan()
+        job=dict(operation='terminal',member='Dev',team='blue',board='x',round_id='id',bound_id='abcdefgh',
+                 payload=execution.payload(self.state,'blue',self.current()))
+        peer=dict(sessionId='abcdefgh-1')
+        estimate_worker.verify_work(job,peer,{})
+        for change in [dict(member='Other'),dict(bound_id='other'),dict(payload=dict(job['payload'],release=True))]:
+            with self.assertRaises(ValueError):estimate_worker.verify_work(dict(job,**change),peer,{})
+    def test_limits(self):
+        self.plan()
+        self.assertFalse(list(a.jobs(self.b,'2100-01-01')))
+        self.b['holds']=['New hold']
+        self.assertFalse(list(a.jobs(self.b,self.d)))
+        a.sync(self.b,self.d)
+        self.assertEqual(self.current()['kind'],'auto_plan')
+        a.toggle(self.b,False,self.d)
+        self.assertFalse(list(a.jobs(self.b,self.d)))
+    def test_evidence(self):
+        self.plan()
+        self.answer(story='A',outcome='review',evidence='Reported')
+        self.answer(verdict='review')
+        self.assertEqual(self.b['stories'][0]['status'],'Blocked')
+    def test_private_worker_replay(self):
+        import tempfile,json
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        self.plan()
+        event=self.current()
+        job=dict(operation='terminal',kind='local_work',team='blue',member='Dev',board='x',
+            round_id=po_monitor.event_id(event),bound_id='abcdefgh',payload=execution.payload(self.state,'blue',event))
+        bot=dict(cli='test',session='abcdefgh-1',cwd='/example')
+        listing=[dict(name='Dev',sessionId=bot['session'],cwd=bot['cwd'])]
+        def send(*args,**kw):
+            folder=next(root.glob('live-*'))
+            self.assertIn('No other agents, network',kw['input'])
+            self.assertIn('push, merge, deploy',kw['input'])
+            (folder/'work'/'change.patch').write_text('change')
+            (folder/'reply.json').write_text(json.dumps(dict(story='A',outcome='review',summary='Review',tests='passed',
+                evidence='Test result',files=['change.patch'])))
+            return SimpleNamespace(stdout='')
+        with tempfile.TemporaryDirectory() as td,patch.object(estimate_worker.Claude,'discover',return_value=listing),patch.object(estimate_worker.subprocess,'run',side_effect=send) as run:
+            root=Path(td)
+            answer=estimate_worker.live_delivery(bot,job,root,1)
+            self.assertEqual(answer['work_files'],['change.patch'])
+            self.assertEqual(answer,estimate_worker.live_delivery(bot,job,root,1))
+            self.assertEqual(run.call_count,1)
+            execution.accept(self.state,'blue',event,answer,[])
+            self.assertEqual(self.current()['kind'],'auto_review')
+    def test_new_day(self):
+        from datetime import date,timedelta
+        d=(date.fromisoformat(self.d)+timedelta(days=1)).isoformat()
+        b=self.b
+        del b['execution']['autonomy']
+        b['end']=b['stories'][0]['end']=b['stories'][0]['start']=d
+        a.toggle(b,True,self.d)
+        self.assertEqual(a.payload(b,self.current(),self.d)['candidates'],[])
+        self.answer(assignments=[])
+        self.assertTrue(a.sync(b,d))
+        self.assertEqual(a.payload(b,next(a.jobs(b,d)),d)['candidates'],['A'])

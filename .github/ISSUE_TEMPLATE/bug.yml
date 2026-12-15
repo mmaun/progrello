@@ -1,0 +1,26 @@
+name: Bug report
+description: Report a reproducible problem using fictional data.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Never include private links, credentials, real sprint data or agent transcripts."
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce this?
+      description: Start from a fresh demo and use fictional inputs.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you expect and what happened?
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Progrello version, OS, Python version and browser
+    validations:
+      required: true

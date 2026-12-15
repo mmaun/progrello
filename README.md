@@ -1,0 +1,62 @@
+# Progrello
+
+[![Checks](https://github.com/mmaun/progrello/actions/workflows/checks.yml/badge.svg)](https://github.com/mmaun/progrello/actions/workflows/checks.yml)
+[MIT licence](LICENSE)
+
+Plan a portfolio, follow a sprint and see which decisions need a human. Progrello runs on your computer. You can explore a fictional team with Python alone, then optionally connect a product owner and engineering agents.
+
+[Download the latest release](https://github.com/mmaun/progrello/releases/latest) · [Contribute](CONTRIBUTING.md) · [Report a bug](https://github.com/mmaun/progrello/issues/new/choose)
+
+![Progrello showing three fictional room-booking epics, progress and a delivery risk](docs/overview.png)
+
+## Run the demo
+
+Use **Python 3.11 or newer** on macOS or Linux with time zone data installed. No API key, account, Node.js or Python package installation is needed for the demo.
+
+1. [Download the source ZIP](https://github.com/mmaun/progrello/archive/refs/heads/main.zip), extract it and open a terminal in the folder containing `start.py`.
+2. Run this command.
+
+   ```sh
+   python3 -I start.py
+   ```
+
+3. Your browser opens **Teams** with the fictional Studio team. Select **Overview**, open **Accessible venues**, then follow a feature to its stories. Try **Risks & Decisions** to see what could delay the pilot.
+
+Prefer Git? Clone and start in one terminal.
+
+```sh
+git clone https://github.com/mmaun/progrello.git
+cd progrello
+python3 -I start.py
+```
+
+Press **Ctrl+C** to stop. Restart with the same command. If the browser doesn't open, add `--no-open` and open the private link printed in your terminal. Keep the terminal open while using the app. Each start selects a free loopback port. Use `--port 8765` to request a fixed port.
+
+## What you can explore
+
+| Area | What to try |
+| --- | --- |
+| Portfolio | Compare strategic themes, delivery progress and risks. |
+| Backlog and roadmap | Expand an epic into features and stories. |
+| Teams and calendar | Inspect team roles and scheduled ceremonies. |
+| Sprints | Draft a brief. Planning responses require a connected product owner. |
+| Settings | Explore prompt templates, agent connections and delegated authority. |
+
+The demo keeps the scheduler and agent dispatch off. It creates fictional records only when `data/portfolio.json` is missing. Running it again preserves the existing portfolio and rebuilds the dashboard. To try a different portfolio, use a **separate copy** and adapt the example in `demo.py` before first launch.
+
+## Limits and privacy
+
+This is an early, single-user release. Keep the server on your own computer. Back up your private workspace before upgrades. Do not share generated dashboards, login links, agent credentials or local data. The optional terminal connector is experimental and requires separate macOS setup, verified sessions and potentially paid model access. Windows has not been verified.
+
+## Guides
+
+- [PI planning and product owner inboxes](PI_PLANNING.md)
+- [Sprint readiness and blockers](READINESS.md)
+- [Agent setup, sprint execution and decision history](OPERATIONS.md)
+- [Security and private vulnerability reports](SECURITY.md)
+
+## Join the project
+
+Pick a [starter issue](https://github.com/mmaun/progrello/labels/good%20first%20issue), propose a change or help test a release. Read the [contributor guide](CONTRIBUTING.md), [governance](GOVERNANCE.md) and [code of conduct](CODE_OF_CONDUCT.md).
+
+Released under the [MIT licence](LICENSE).

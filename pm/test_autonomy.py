@@ -182,7 +182,7 @@ class Autonomous(unittest.TestCase):
         self.answer(verdict='review')
         state=self.b['execution']['autonomy']
         state.update(refresh=True,manual_review=True)
-        for i in (1,2):
+        for i in (1,2,3):
             self.assertTrue(a.sync(self.b,self.d))
             self.assertEqual(a.payload(self.b,self.current(),self.d)['revisions']['A']['attempt'],i)
             self.answer(assignments=[dict(self.item,gap='Still missing')])
@@ -200,3 +200,30 @@ class Autonomous(unittest.TestCase):
         self.assertFalse(a.sync(self.b,self.d))
         a.toggle(self.b,False,self.d)
         self.assertFalse(list(a.jobs(self.b,self.d)))
+
+    def test_parallel_out_of_order_and_independent_review(self):
+        self.b['plan']['members']['Other']={}
+        self.b['stories'].append(dict(self.b['stories'][0],id='B',owner='Other'))
+        self.b['execution'].pop('autonomy')
+        a.toggle(self.b,True,self.d)
+        self.answer(assignments=[dict(self.item,independent=True),dict(self.item,id='B',owner='Other',independent=True)])
+        first,second=a.jobs(self.b,self.d)
+        self.assertEqual(a.payload(self.b,second,self.d)['stories'][0]['id'],'B')
+        response=dict(summary='Ready',outcome='review',evidence='Example',tests='Passed',work_files=['a'],workspace='example')
+        a.accept(self.b,second,dict(response,story='B'),self.d)
+        with self.assertRaises(ValueError):a.accept(self.b,second,dict(response,story='B'),self.d)
+        pending,review=a.jobs(self.b,self.d)
+        self.assertEqual(pending,first)
+        self.assertEqual(review['kind'],'auto_review')
+        a.accept(self.b,review,dict(summary='Checked',verdict='review'),self.d)
+        a.accept(self.b,first,dict(response,story='A'),self.d)
+        self.answer(verdict='review')
+        self.assertFalse(list(a.jobs(self.b,self.d)))
+
+    def test_improving_past_three_rounds(self):
+        self.plan()
+        for i in range(5):
+            self.answer(story='A',outcome='review',work_files=['a'],tests=str(i)+' passed',workspace='example',evidence='Test logs')
+            self.answer(verdict='revise',gap='Case '+str(i),progress_evidence='Verified test '+str(i))
+            self.assertTrue(a.sync(self.b,self.d))
+            self.answer(assignments=[dict(self.item,gap='Case '+str(i))])

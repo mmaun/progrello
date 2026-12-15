@@ -2,9 +2,9 @@
 
 [Back to Progrello](../README.md) · [Interactive tour](https://progrello.com/)
 
-The Studio team and its booking service are fictional. Select a screen to view it at full size.
+These screenshots use the fictional Studio team and its community room booking service. Sprint activity and agent replies are illustrative. The standard offline demo starts without an active sprint. Select a screen to view it at full size.
 
-[Overview](#overview) · [Strategy](#strategy) · [Value streams](#streams) · [Teams](#teams) · [Sprints](#sprints) · [Backlog](#backlog) · [Roadmap](#roadmap) · [Calendar](#calendar) · [Flow & delivery](#flow) · [Risks & decisions](#risks) · [Settings](#settings)
+[Overview](#overview) · [Strategy](#strategy) · [Value streams](#streams) · [Teams](#teams) · [Sprints](#sprints) · [Board](#board) · [PO chat](#chat) · [Backlog](#backlog) · [Roadmap](#roadmap) · [Calendar](#calendar) · [Flow & delivery](#flow) · [Risks & decisions](#risks) · [Settings](#settings)
 
 <a name="overview"></a>
 
@@ -18,7 +18,7 @@ The Studio team and its booking service are fictional. Select a screen to view i
 
 ## Strategy
 
-[![Portfolio strategy showing the north star and its strategic theme](tour/strategy.webp)](tour/strategy.webp)
+[![Strategy map linking the booking service to three epics](tour/strategy.webp)](tour/strategy.webp)
 
 [Back to screens](#product-tour)
 
@@ -42,7 +42,23 @@ The Studio team and its booking service are fictional. Select a screen to view i
 
 ## Sprints
 
-[![Sprint planning view with a brief to send to the product owner](tour/sprints.webp)](tour/sprints.webp)
+[![Active sprint showing team activity, delivery progress and scope by epic](tour/sprints.webp)](tour/sprints.webp)
+
+[Back to screens](#product-tour)
+
+<a name="board"></a>
+
+## Sprint board
+
+[![Sprint board from work waiting to start through review and deployment](tour/board.webp)](tour/board.webp)
+
+[Back to screens](#product-tour)
+
+<a name="chat"></a>
+
+## Ask your product owner
+
+[![Sprint conversation with the team checklist, progress update and venue access question](tour/chat.webp)](tour/chat.webp)
 
 [Back to screens](#product-tour)
 

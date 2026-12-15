@@ -9,9 +9,9 @@ Describe what you want to deliver. Progrello connects your product owner with en
 
 [Explore the website](https://progrello.com/) · [Run the demo](#run-the-demo) · [Download the latest release](https://github.com/mmaun/progrello/releases/latest) · [Contribute](CONTRIBUTING.md)
 
-[![Progrello product tour showing strategy, teams, sprint planning and delivery across 11 screens](docs/progrello.gif)](docs/tour.md)
+[![Progrello product tour showing strategy, teams, sprint delivery and PO chat across 13 screens](docs/progrello.gif)](docs/tour.md)
 
-[Browse all 11 screenshots at your own pace](docs/tour.md) · [Open the interactive carousel](https://progrello.com/)
+[Browse all 13 screenshots at your own pace](docs/tour.md) · [Open the interactive carousel](https://progrello.com/)
 
 ## Features
 
@@ -22,7 +22,9 @@ Describe what you want to deliver. Progrello connects your product owner with en
 | **Turn an idea into a backlog** | Give the product owner a brief. Review the proposed epics, features and stories, then choose which features the team should refine and estimate. |
 | **Plan a sprint** | Pick a scheduled sprint. Check remaining capacity, assignments, dependencies and readiness. Discuss open decisions with the product owner before kickoff. |
 | **Follow the work** | Ask the product owner for an update in sprint chat. Track each story on the board through review, completion and deployment to DEV and PRD. |
-| **Resolve review findings** | With local execution enabled, the product owner can return a specific gap to the original engineer, request fresh tests and review the revised files. Correction rounds are capped. |
+| **Resolve review findings** | With local execution enabled, the product owner can return a specific gap to the original engineer, request fresh tests and review the revised files. Corrections can continue while the team shows progress. Repeated unresolved attempts trigger a PO investigation. |
+| **Coordinate independent work** | See assignments, recent draft activity and review status by team member. Specialists can prepare checklists while engineers work. |
+| **Stay connected** | A paired PO can report blockers between check-ins. On supported local hosts, Progrello can recover missed handovers and confirm receipt. |
 | **Run team ceremonies** | Schedule daily scrums, planning, refinement, reviews and retrospectives. Customise prompts and track blockers across teams. |
 | **Control what agents can do** | Set standing permissions and narrow them for a sprint. Pushes, merges and deployments remain under human control. Board updates only record deployment evidence. |
 

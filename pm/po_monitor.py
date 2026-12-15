@@ -17,6 +17,7 @@ import delivery_runtime as delivery
 import execution
 import decision_chat
 import po_channel
+import coordination
 import handoffs
 import authority
 import planning_tools
@@ -430,6 +431,10 @@ class Dispatcher:
                     if key not in seen:
                         seen[key]=estimate_worker.request(target,dict(operation='ping',team=team))
                     message=seen[key].get('terminal_status',{}).get(name)
+                    if job['kind']=='local_work' and message in ('Check terminal permissions','Message submitted · awaiting terminal reply'):
+                        import terminal_reports
+                        if terminal_reports.recent_work(target,team,job,event_id(job),time.time()):
+                            message='Recent draft activity'
                     if message and message!='Terminal replied':
                         changed|=execution.issue(state,team,job,message)
                 except (ValueError,OSError):continue
@@ -452,6 +457,8 @@ class Dispatcher:
             config = self.service['agents'].get(team['id'])
             if not config:
                 continue
+            if not self.active and coordination.maintain(state,team['id'],config,datetime.now(execution.LONDON).date().isoformat()):
+                pi.save_json(data,sprints.FILE,state)
             if not self.active and execution.sync(team['id'],state,runs,datetime.now(execution.LONDON).date().isoformat()):
                 pi.save_json(data,sprints.FILE,state)
             if not self.active and blockers.revisit(self,state,team,config,data,PRIVATE,runs,
@@ -573,9 +580,11 @@ class Dispatcher:
                         elif event['kind'] in execution.KINDS:
                             if event['kind'] in execution.autonomy.KINDS:
                                 board_for_job=execution.locate(state,team['id'],event)[0]
-                                if not execution.locate(state,team['id'],event)[1].get('request') and any('reply' not in m and not m.get('decision_for') for m in board_for_job['execution'].get('messages',{}).values()):continue
+                                if not execution.locate(state,team['id'],event)[1].get('request') and any('reply' not in m and not m.get('decision_for') and not m.get('channel_sync') for m in board_for_job['execution'].get('messages',{}).values()):continue
                             payload=execution.payload(state,team['id'],event)
                             current_board=execution.locate(state,team['id'],event)[0]
+                            if event['kind']=='auto_plan' and record.get('attempts'):
+                                payload['validation_feedback']='Use only supplied candidates, exact owner, valid dates and required gap for revisions. Instructions must be plain sentences without semicolons, shell syntax or remote actions.'
                             owned={s['id'] for s in payload['stories']}
                             payload['pull_requests']=[pr for pr in planning_tools.evidence(Path(data),team['id'],current_board)['pull_requests'] if pr['story'] in owned]
                             if 'task' in payload:payload['task']+=' Check timestamps. Stale pull request data is historical only.'
@@ -661,7 +670,7 @@ class Dispatcher:
                         binding=None
                         fn, target=estimate_worker.request,config.get('po_terminal')
                         assigned=event.get('member') or (target or {}).get('role','PO')
-                        if event['kind'] in ('estimate','verify','readiness','availability','support','delivery','assignment_check','local_work','po_route'):
+                        if event['kind'] in ('estimate','verify','readiness','availability','support','delivery','assignment_check','local_work','po_route','peer_review'):
                             target=settings.get('members',{}).get(event['member'])
                             if target and target.get('paused'):
                                 self.records[eid]=dict(paused=True,problem='Connector paused')
@@ -687,7 +696,7 @@ class Dispatcher:
                             payload['verified_evidence']=planning_tools.evidence(Path(data),team['id'],board)
                         if event['kind'] in authority.EVENTS and target and target.get('provider','claude')!='claude':
                             if any(authority.policies(authority.load(Path(data)),team['id'],event['id'])):target=None
-                        if (event['kind'] in execution.autonomy.KINDS+handoffs.KINDS+('po_link',) or (event['kind']=='sprint_chat' and execution.locate(state,team['id'],event)[1].get('check_match'))) and target and target.get('provider','claude')!='claude':
+                        if (event['kind'] in execution.autonomy.KINDS+handoffs.KINDS+('po_link','peer_review') or (event['kind']=='sprint_chat' and (payload.get('channel_sync') or execution.locate(state,team['id'],event)[1].get('check_match')))) and target and target.get('provider','claude')!='claude':
                             target=None
                         if not target or target.get('provider','claude')=='claude':
                             info,problem=verified_route(target,team['id'],assigned)
@@ -710,6 +719,12 @@ class Dispatcher:
                                         problem='Decision pairing changed'
                                 if record_for_job.get('decision_for') and info['reference']!=record_for_job.get('reference'):
                                     problem='PO pairing changed'
+                            if not problem and event['kind'] in execution.KINDS and not event.get('member'):
+                                ch=current_board['execution'].get('channel',{})
+                                if payload.get('channel_sync') and (ch.get('reference')!=info['reference'] or assigned!=ch.get('role')):
+                                    problem='PO pairing changed'
+                                elif ch and payload.get('task') and (not ch.get('report_session') or not ch.get('offline')):
+                                    payload['task']+=po_channel.reminder(current_board,target,assigned,info['reference'])
                             if not problem and event['kind']=='po_link':
                                 ch=execution.locate(state,team['id'],event)[1]
                                 if info['reference']!=ch['reference'] or assigned!=ch['role']:
@@ -728,9 +743,17 @@ class Dispatcher:
                             if not problem and event['kind'] in authority.EVENTS:
                                 problem=authority.gate(Path(data),current_board,event,payload,info['reference'])
                                 policy_hold=bool(problem)
+                            if problem and event['kind']=='peer_review' and problem in ('Declined by policy','Declined by founder','Closed without dispatch'):
+                                execution.locate(state,team['id'],event)[1].update(reply=problem,answered=pi.now(),denied=True)
+                                pi.save_json(data,sprints.FILE,state)
+                                continue
                             if problem and event['kind']=='local_work' and problem in ('Declined by policy','Declined by founder','Closed without dispatch'):
                                 cycle=execution.locate(state,team['id'],event)[1]
-                                cycle.update(phase='waiting',summary=problem,updated=pi.now())
+                                if cycle.get('parallel'):
+                                    cycle['queue']=[i for i in cycle['queue'] if i['id']!=event['story']]
+                                    cycle['issues'][event['member']]=problem
+                                if not cycle.get('parallel') or not cycle['queue']:
+                                    cycle.update(phase='waiting',summary=problem,updated=pi.now())
                                 pi.save_json(data,sprints.FILE,state)
                                 continue
                             if problem=='Terminal busy' and session_brief:
@@ -754,8 +777,9 @@ class Dispatcher:
                             else:
                                 protocol=estimate_worker.engineering_protocol(payload) if event.get('member') else po_protocol(config,payload)
                                 if event['kind'] in handoffs.KINDS:protocol=po_protocol(config,payload)
+                                if event['kind']=='peer_review':protocol=po_protocol(config,payload)
                                 if event['kind']=='local_work':protocol='Isolated local assignment only. Follow the terminal notice. No remote operations.'
-                                payload=dict(operation='terminal',member=assigned,team=team['id'],kind=event['kind'],
+                                payload=dict(operation='terminal',member=assigned,team=team['id'],kind='po_report' if event['kind']=='po_link' and payload.get('report_only') else event['kind'],
                                     board=event['id'],round_id=eid if event['kind'] in ('local_work','po_route','route_notice') else eid+':'+str(record.get('attempts',0)),bound_id=info['reference'],
                                     response_protocol=protocol,payload=payload)
                         if event['kind']=='decision_chat':
@@ -775,7 +799,7 @@ class Dispatcher:
                         if binding:self.records[eid]['decision_binding']=binding
                         pi.save_json(PRIVATE,'delivery.json',self.records)
                         future=delivery.submit(self.pool,PRIVATE,key,fn,target,payload)
-                        if event['kind'] in ('estimate','verify','readiness','availability','support','delivery','assignment_check'):
+                        if event.get('independent') or event['kind'] in ('estimate','verify','readiness','availability','support','delivery','assignment_check','peer_review'):
                             self.parallel[eid]=future
                             if len(self.parallel)<4:continue
                             self.rotate()
@@ -786,6 +810,8 @@ class Dispatcher:
                     self.active = None
                     answer=future.result()
                     if not isinstance(answer,dict):raise ValueError('Expected structured response')
+                    if event['kind'] in execution.KINDS and answer.get('error') in ('rate_limit_exceeded','usage_limit_reached'):
+                        raise ValueError('usage_limit_reached')
                     if event['kind']=='brief' and settings:
                         sprints.require(answer.get('action')!='sprint_plan','Engineering estimates required')
                     if event['kind']=='brief' and settings and answer.get('action')=='sprint_draft':
@@ -879,6 +905,15 @@ class Dispatcher:
                         self.records[eid]=dict(offline=True,problem='Engineering connector offline',next=time.time()+20)
                         b=sprints.find(state['briefs'],event['id'])
                         b['estimation'].setdefault('offline',{})[event['member']]=True
+                        pi.save_json(data,sprints.FILE,state)
+                        pi.save_json(PRIVATE,'delivery.json',self.records)
+                        return
+                    if event['kind'] in execution.KINDS and any(t in str(exc).lower() for t in ('rate_limit_exceeded','usage_limit_reached','usage limit reached','rate limit exceeded','http 429')):
+                        attempts=record.get('attempts',0)+1
+                        delay=min(3600,300*2**min(attempts-1,4))
+                        label='Usage limit · retry in '+str(delay//60)+' min'
+                        self.records[eid]=dict(attempts=attempts,failure=True,problem=label,next=time.time()+delay)
+                        execution.issue(state,team['id'],event,label)
                         pi.save_json(data,sprints.FILE,state)
                         pi.save_json(PRIVATE,'delivery.json',self.records)
                         return

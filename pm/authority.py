@@ -22,7 +22,7 @@ RULES={
  'destructive':('Destructive operations','Prevent data deletion and destructive infrastructure changes.','These actions are outside the local worker protocol.')}
 FIXED=dict(environment='ask',cost='ask',scope='ask',safety='deny',destructive='deny')
 DEFAULT=dict(check='allow',route='allow',inspect='conditional',implement='conditional',**FIXED)
-EVENTS=('delivery','po_route','local_work')
+EVENTS=('delivery','po_route','local_work','peer_review')
 def today():
     return datetime.now(ZoneInfo('Europe/London')).date().isoformat()
 
@@ -231,7 +231,7 @@ def gate(data,b,event,payload,reference):
         return 'Check sprint approval and terminal pairing'
     rules=effective(parent,own)
     kind=event['kind']
-    key={'delivery':'check','po_route':'route'}.get(kind,payload.get('mode'))
+    key={'delivery':'check','po_route':'route','peer_review':'route'}.get(kind,payload.get('mode'))
     if key not in ('check','route','inspect','implement'):return 'Outside delegated authority'
     member=event['member']
     if kind=='local_work':
@@ -267,7 +267,7 @@ def gate(data,b,event,payload,reference):
                        s.get('start') and s.get('end') and s['start']<=today()<=s['end'] for s in b['stories']):
                 level='ask'
         note=payload.get('message') or payload.get('assignment',{}).get('instruction') or payload.get('instruction') or 'Collect team update'
-        req=dict(story=event.get('story'),cycle=event.get('version'),team=team,board=b['id'],revision=rev,at=pi.now(),member=member,reference=reference,key=key,
+        req=dict(story=None if kind=='peer_review' else event.get('story'),cycle=event.get('version'),team=team,board=b['id'],revision=rev,at=pi.now(),member=member,reference=reference,key=key,
                  status=level,action=RULES[key][0],note=str(note)[:2000],reason=RULES[key][2])
         store['requests'][rid]=req
         pi.save_json(data,FILE,store)

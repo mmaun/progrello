@@ -49,6 +49,36 @@ function founderContext(card){
   return {owner,title,context,next,question};
 }
 
+function sprintActivity(b,today){
+  const x=b.execution,a=x.autonomy,c=a?.cycles[a.current],active=a?.enabled&&today<=b.end;
+  const stories=b.stories.filter(s=>!["Deferred","Done","Accepted","Deployed to PRD"].includes(s.status));
+  return (b.session_links||[]).map(({name,connected})=>{
+    const queued=c?.queue?.find(q=>q.owner===name),result=c?.results[queued?.id];
+    const requests=Object.values(x.consults||{}).filter(r=>r.member===name&&r.date===today);
+    const ask=requests.find(r=>!r.reply)||requests.at(-1);
+    const issue=(queued&&c.issues?.[name])||(!ask?.reply&&ask?.issues?.[name])||"";
+    const id=queued?.id||((!ask?.reply||ask?.packet||ask?.preparation||ask?.handover||ask?.review)&&ask?.story);
+    const story=stories.find(s=>s.id===id)||stories.filter(s=>s.owner===name).sort((a,b)=>a.start.localeCompare(b.start))[0];
+    const title=story?.title||"";
+    const row=(label,detail=title,tone="muted")=>({name,label,detail,tone});
+    if(!active)return row(today>b.end?"Ended":"Paused","");
+    if(!connected)return row("Offline","Check connection","hold");
+    if(result&&!result.review)return row("PO review",title,"review");
+    if(issue==="Recent draft activity")return row("Working",title,"work");
+    if(issue&&!/Awaiting reply|Message submitted|Checking enrolled|Terminal replied/.test(issue))return row("Waiting",issue,"hold");
+    if(queued&&c.phase==="waiting")return row("Held",c.decision||c.next||title,"hold");
+    if(queued||ask&&!ask.reply)return row(issue?(ask?.preparation&&!queued?"Prep requested":"Assigned"):"Queued",title,"review");
+    if(name==="PO"||b.allocation?.some(p=>p.name===name&&p.status==="Coordinator"))return row(c?.phase==="auto_plan"?"Coordinating":c?.phase==="auto_review"?"Reviewing":"Monitoring",c?.phase==="waiting"?"Next check automatic":"Sprint delivery","review");
+    if(ask?.handover&&ask.reply)return row("Handover sent",title,"review");
+    if(ask?.packet&&ask.reply)return row("Reviewer replied",title,"review");
+    if(ask?.preparation&&ask.reply)return row("Prep reply",title,"review");
+    if(story?.status==="In review")return row("In review",title,"review");
+    if(story?.start>today)return row("Planned",story.start+" · "+title);
+    if(story?.status==="Blocked")return row("Blocked",story.note||title,"hold");
+    return row("Waiting",story?.note||title||"No current assignment");
+  });
+}
+
 function sprintFeed(b,brief,standups=[]){
   const x=b.execution||{},items=[];
   const date=at=>at?new Date(at).toLocaleDateString("sv-SE",{timeZone:"Europe/London"}):"";
@@ -76,7 +106,7 @@ function sprintFeed(b,brief,standups=[]){
   for(const r of standups)if(date(r.at)>=b.start&&date(r.at)<=b.end&&!items.some(m=>m.text===r.summary&&m.day===date(r.at)))
     add("scrum"+r.at,r.at,"PO",r.summary,"Daily Scrum",lines(named("Blockers",r.blockers),named("Delays",r.delays)),true);
   for(const [id,m] of Object.entries(x.messages||{})){
-    if(m.check_match)continue;
+    if(m.check_match||m.channel_sync)continue;
     if(!m.automatic)add(id+"q",m.at,"You",m.display||m.note);
     add(id+"a",m.answered||m.at,m.reply?"PO":"Progrello",m.reply||m.issues?.PO||"Asking your PO…",m.notice?"Decision update":m.automatic?"Mid-sprint update":"","",
       !!m.reply&&!m.notice&&(m.automatic||/progress|tracking|latest|status|how are we/i.test(m.note)));
@@ -110,12 +140,29 @@ function sprintFeed(b,brief,standups=[]){
       add(id,m.at,"PO",brief.context,"Review",m.text);
       continue;
     }
+    if(m.recovered||x.channel?.recovered===id){
+      add(id,m.at,"PO",m.text.replace(/^Ref [a-f0-9]{12}\s+/i,""),"Recovered · Received "+new Date(m.received).toLocaleTimeString("en-GB",{timeZone:"Europe/London",hour:"2-digit",minute:"2-digit"}));
+      continue;
+    }
     add(id,m.at,"PO",m.text,({update:"Update",decision:"Reported decision",question:"Question",blocker:"Blocker"})[m.kind],"",m.kind==="update"&&!/^to\s*:/i.test(m.text)&&/\b(sprint|progress|on track|behind)\b/i.test(m.text));
     if(h){
       const status=h.hold||(h.answered?"Acknowledged":Object.values(h.issues||{})[0]||"Queued");
       add(id+"route",h.at,"Progrello",h.recipient+" · "+(x.reviews?.[id]?"See decision":status+(h.restricted?" · Approval held":"")),"Handoff",h.message);
       if(h.answered)add(id+"ack",h.answered,h.recipient,h.summary,"Reply to PO");
     }
+  }
+  for(const [id,r] of Object.entries(x.consults||{})){
+    add("ask"+id,r.at,r.availability?"Progrello":"PO",r.question,r.preparation?"Preparation":r.handover||r.packet?"Handover":r.review?"Independent review":"Availability");
+    if(r.reply)add("reply"+id,r.answered,r.member,r.reply,"Team reply");
+  }
+  for(const change of x.schedule_changes||[]){
+    const title=b.stories.find(s=>s.id===change.story)?.title||"Story";
+    add("start"+change.at,change.at,"Progrello",title+" · Start moved from "+change.previous+" to "+change.start,"Schedule",change.reason);
+  }
+  for(const [id,f] of Object.entries(x.forecasts||{})){
+    const title=b.stories.find(s=>s.id===id)?.title||"Story";
+    if(f.resolved)add("date"+id,f.resolved,"You",title+" · "+f.resolution,"Schedule decision");
+    add("forecast"+id,f.at,"PO",title+" · Planned "+f.planned+" · Forecast "+f.end,"Schedule",f.evidence);
   }
   for(const [id,c] of Object.entries(x.autonomy?.cycles||{})){
     for(const [key,r] of Object.entries(c.results||{}))
@@ -1045,6 +1092,7 @@ function sprintWorkspace(team,requested){
     return `<details class="spcard"><summary><small>${esc([s.epic,s.feature].filter(Boolean).join(" › "))}</small><strong>${esc(s.title)}</strong>
     ${s.owner?`<span>${member(s.owner)} · ${s.hours}h</span><span>${dateLabel(s.start)} – ${dateLabel(s.end)}</span>`:""}
     ${s.note?`<p>${display(readable(s.note))}</p>`:""}</summary>
+    ${b.execution?.forecasts?.[s.id]&&!b.execution.forecasts[s.id].resolution?`<p>Forecast ${dateLabel(b.execution.forecasts[s.id].end)} · ${display(b.execution.forecasts[s.id].evidence)}</p>`:""}
     ${s.existing_id?`<p class="mut">Existing story · ${esc(s.existing_id)}</p>`:""}<p>${b.holds?.length?"#"+b.stories.indexOf(s)+" · ":""}${display(readable(s.acceptance))}</p>${s.approach?`<p>${display(readable(s.approach))}</p>`:""}
     ${s.owner?`<form data-sp><input type="hidden" name="board" value="${b.id}"><input type="hidden" name="story" value="${s.id}">
     <label>Status<select name="status">${states.map(t=>`<option ${s.status===t?"selected":""}>${t}</option>`).join("")}</select></label>
@@ -1108,11 +1156,31 @@ function sprintWorkspace(team,requested){
       logResize.observe(log);
     }
   }
+  function executionLine(b,today){
+    const x=b.execution,a=x.autonomy,m=x.monitor||{},c=a?.cycles[a.current],ch=x.channel;
+    const ready=poHealth(b),connected=ready==="Two-way connected";
+    const issue=Object.values(c?.issues||{})[0];
+    const recent=issue==="Recent draft activity";
+    const activity=sprintActivity(b,today);
+    const working=activity.filter(r=>r.tone==="work").length;
+    const assigned=activity.filter(r=>["Assigned","Prep requested","Queued"].includes(r.label)).length;
+    const strip=activity.map(r=>`<div class="sprint-person ${r.tone}"><strong>${member(r.name)}</strong><span>${esc(r.label)}</span><small title="${display(r.detail)}">${display(r.detail)}</small></div>`).join("");
+    const stories=b.stories.filter(s=>s.status!=="Deferred"&&!completedStates.includes(s.status));
+    const review=stories.filter(s=>s.status==="In review").length;
+    const waiting=activity.filter(r=>["Held","Waiting","Blocked","Offline"].includes(r.label)).length;
+    const issues=issue==="Awaiting reply"||recent?"":issue||m.diagnosis;
+    const state=today>b.end?"Ended":!a?.enabled?"Paused":issues?"Check progress":c?.phase==="waiting"?(assigned?"Coordinating":"Waiting"):c?.phase==="auto_review"?"PO reviewing":c?.phase==="auto_plan"?"PO coordinating":recent?"Working":working?"Assigned":"Queued";
+    const count=(b.decision_cards||[]).length+Number(!!c?.decision)+scheduleChoices(b).length;
+    return `<div class="execution-line">${chip(state,state==="Check progress"?"amber":"teal")}<span>${working} working · ${assigned} assigned or queued</span><span>${review} in review</span><span>${waiting} waiting</span><span>${count} decision${count===1?"":"s"}</span><span>${display(ready)}</span>${m.checked?`<span>Checked ${esc(londonTime(m.checked))}</span>`:""}</div>
+      <div class="sprint-people">${strip}</div>
+      ${issues?`<small>${display(issues)}</small>`:""}${c?.decision?`<p>${display(c.decision)}</p>`:""}`;
+  }
   function sprintIntro(b,feed,today){
     const h=sprintHeadline(feed,b.stories,today);
     return `<header class="spbox sprint-intro"><div class="intro-top"><small>${esc(b.name)} · ${esc(dateLabel(b.start))} – ${esc(dateLabel(b.end))}</small>
       <nav aria-label="Sprint views">${[["home","Sprint"],["board","Board"],["settings","Settings"]].map(([id,label])=>`<button type="button" data-sprint-view="${id}" aria-pressed="${sprintView===id}">${label}</button>`).join("")}</nav></div>
       <div class="intro-line"><h2>${display(h.text)}</h2><span>${h.at?"PO · "+esc(londonTime(h.at)):"Board · "+esc(dateLabel(today))}</span></div>
+      ${executionLine(b,today)}
       ${h.focus?`<div class="intro-focus"><strong>${h.label}</strong> ${display(h.focus)}</div>`:""}</header>`;
   }
   function decisionHistory(b){
@@ -1159,13 +1227,36 @@ function sprintWorkspace(team,requested){
       <button type="button" class="pi-button pi-secondary" data-verdict="decline">Decline</button>
       <button type="button" class="pi-button pi-secondary" data-verdict="discuss">Discuss</button></div>${resolutionForm(b,c)}</details>`;}).join("")}</div>`;
   }
+  function scheduleChoices(b){
+    return b.stories.filter(s=>{
+      const f=b.execution.forecasts?.[s.id];
+      return f&&!f.resolution&&s.status!=="Deferred"&&!completedStates.includes(s.status)&&s.end===f.planned;
+    });
+  }
+  function scheduleCards(b,today){
+    return scheduleChoices(b).map(s=>{
+      const f=b.execution.forecasts[s.id];
+      const allowed=f.end>=today&&f.end<=b.end&&f.end>=s.start;
+      return `<details class="po-decisions" data-live-key="date-${esc(s.id)}">
+        <summary>${display(s.title)} · ${esc(dateLabel(s.end))} → ${esc(dateLabel(f.end))}?</summary>
+        <p>${display(f.evidence)}</p><form class="row" data-sp>${field("board",b.id)}${field("story",s.id)}${field("forecast",f.end)}
+        ${allowed?btn("Approve new date","accept_forecast"):"Replanning required"}${btn("Keep approved date","keep_commitment",true)}</form></details>`;
+    }).join("");
+  }
+  function poHealth(b){
+    const ch=b.execution.channel;
+    if(!ch)return b.po_online?"Awaiting confirmation":"Offline";
+    if(ch.offline||ch.receipt_error||ch.pending?.failed||ch.problem||Object.values(ch.issues||{}).includes("Retries exhausted"))return "Communication failure";
+    if(ch.checked&&(!ch.live||Date.now()/1000-ch.checked>150))return "Offline";
+    return ch.checked&&ch.received&&!ch.pending?"Two-way connected":"Awaiting confirmation";
+  }
   function sprintChat(b,feed,today){
-    const online=b.execution.channel?.received&&!b.execution.channel.offline;
+    const label=poHealth(b),online=label==="Two-way connected";
     return `<section class="spbox sp-feedback po-chat">
-      <div class="talk-head"><h2>Ask your PO</h2>${chip(online?"Two-way connected":b.po_online?"PO connected":"Offline",b.po_online?"teal":"amber")}</div>
+      <div class="talk-head"><h2>Ask your PO</h2>${chip(label,online?"teal":"amber")}</div>
       <div class="talk-window"><div class="talk-log" role="log" aria-label="Sprint conversation" tabindex="0" aria-live="polite">${chatStream(feed,today)}</div>
       <button type="button" data-latest hidden>↓ Latest</button></div>
-      ${poDecisionCards(b)}${decisionHistory(b)}
+      ${scheduleCards(b,today)}${poDecisionCards(b)}${decisionHistory(b)}
       ${!b.po_online?"Connect your PO to receive replies.":today>b.end?"Sprint ended":today<b.start?"Sprint has not started.":`
       <div class="suggest-grid"><button type="button" data-ask-po="How are we tracking against the sprint goal? Summarise progress, delays and the next action.">Progress update</button>
       <button type="button" data-ask-po="What is blocked, who owns each blocker and what is the next step?">Blockers</button>
@@ -1183,8 +1274,7 @@ function sprintWorkspace(team,requested){
     const attention=routes.filter(([,r])=>r.restricted||r.hold||(!r.answered&&Object.values(r.issues).includes("Retries exhausted"))).length;
     const candidate=Object.entries(b.execution.inbound||{}).reverse().find(([id,m])=>!b.execution.handoffs?.[id]&&/^(?:(?:founder action needed|your step)\s*:\s*)?(?:to\s*:|(?:please\s+)?(?:paste|post|send|forward)\s+)/i.test(m.text));
     const issue=channel?.offline||channel?.problem||channel?.issues?.PO;
-    const online=channel?.received&&!channel.offline;
-    const label=online?"Two-way connected":issue||(channel?.answered?"Confirming delivery":"Connecting PO…");
+    const label=poHealth(b),online=label==="Two-way connected";
     return `<section class="spbox"><div class="section-title"><h2>Delegated Authority</h2><a href="#/sprints/${encodeURIComponent(b.team)}/${encodeURIComponent(b.id)}/settings/authority">Review sprint limits ↗</a></div><p class="mut">${esc(b.authority_source||"Team policy not confirmed")} · <a href="#/settings/authority/${encodeURIComponent(b.team)}">Team settings ↗</a></p></section><section class="spbox"><h2>PO &amp; handoffs</h2>
       <p>${esc(b.po_peer||"Product owner")} · <a href="#/settings/connections/${encodeURIComponent(b.team)}">Team connections ↗</a></p>
       <div class="po-tools">
@@ -1202,7 +1292,13 @@ function sprintWorkspace(team,requested){
       ${routes.map(([id,r])=>`<details class="po-route" data-live-key="route-${esc(id)}"><summary>${member("PO")} → ${member(r.recipient)} · ${display(r.hold||(r.answered?"Acknowledged":Object.values(r.issues)[0]||"Queued"))}${r.restricted?" · Approval held":""}</summary>
         ${r.message?`<p>${display(r.message)}</p>`:""}${r.summary?`<p>${display(r.summary)}</p>`:""}
         <details data-live-key="original-${esc(id)}"><summary>Original PO request</summary><p>${display(b.execution.inbound[id].text)}</p></details></details>`).join("")}</details>`:""}
-    </section>${autonomyPanel(b)}`;
+    </section>${autonomyPanel(b)}
+      <section class="spbox"><h3>Team monitoring</h3>
+      <form class="row" data-sp>${field("board",b.id)}
+        <label>Local check (minutes)<input name="check" type="number" min="1" max="60" required value="${Number(b.coordination?.check||5)}"></label>
+        <label>Ask PO after inactivity (minutes)<input name="stall" type="number" min="1" max="1440" required value="${Number(b.coordination?.stall||30)}"></label>
+        ${btn("Save for this team","coordination_settings")}</form>
+        <small>Local checks use no AI. Up to two reminders per unchanged work state each day.</small></section>`;
   }
   function sprintScope(b){
     const {groups,deferred,committed,featureCount}=sprintScopeModel(b.stories);

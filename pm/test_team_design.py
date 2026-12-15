@@ -96,7 +96,13 @@ class TeamDesignTest(unittest.TestCase):
 
     def test_launch_arguments(self):
         with patch.object(host.sys,"platform","darwin"),patch.object(host.subprocess,"run") as run:
+            run.return_value.returncode=0
+            run.return_value.stdout="221:/dev/ttys013"
             worker.handle(self.cfg,dict(self.job,mission="$(echo untrusted)"))
+            calls=[call.args[0] for call in run.call_args_list]
+            self.assertEqual(calls[0][-3:],["Product Owner · Quality","0",""])
+            self.assertEqual(calls[1][-3:],["QA · Quality","221","/dev/ttys013"])
+            self.assertEqual(calls[2][-3:],["QA 2 · Quality","221","/dev/ttys013"])
             self.assertEqual(run.call_count,3)
             for file in self.root.glob("*.command"):
                 self.assertNotIn("untrusted",file.read_text())
@@ -137,3 +143,18 @@ class TeamDesignTest(unittest.TestCase):
             start.assert_not_called()
             team_wizard.restore({"team":dict(host=info,guided=True)},account,None)
             start.assert_called_once()
+
+    def test_tab_target_closed(self):
+        with patch.object(host.subprocess,"run",side_effect=[
+                SimpleNamespace(returncode=0,stdout="no-anchor"),
+                SimpleNamespace(returncode=0,stdout="91:/dev/ttys002")]) as run:
+            self.assertEqual(host.terminal_tab("file","QA",("95","/dev/ttys001")),("91","/dev/ttys002"))
+            self.assertEqual(run.call_args.args[0][-2:],["0",""])
+
+    def test_automation_denied_and_timeout(self):
+        with patch.object(host.subprocess,"run",return_value=SimpleNamespace(returncode=1,stderr="(-1743)")) as run:
+            self.assertFalse(host.terminal_tab("file","QA",None))
+            self.assertEqual(run.call_args.args[0],["/usr/bin/open","-a","Terminal","file"])
+        with patch.object(host.subprocess,"run",side_effect=host.subprocess.TimeoutExpired("osascript",45)) as run:
+            self.assertFalse(host.terminal_tab("file","QA",None))
+            run.assert_called_once()

@@ -42,7 +42,67 @@ def roster(roles):
     return roles
 
 
-def launch(bot, directory):
+# The script is constant. The shell receives only a quoted, private launch file.
+TAB_SCRIPT = r"""on run argv
+    set filePath to item 1 of argv
+    set tabName to item 2 of argv
+    set groupID to (item 3 of argv) as integer
+    set anchorTTY to item 4 of argv
+    set launchLine to "exec " & quoted form of filePath
+    tell application "Terminal"
+        if groupID is 0 then
+            set createdTab to do script launchLine
+        else
+            if not (exists window id groupID) then return "no-anchor"
+            set parentWindow to window id groupID
+            if (tty of every tab of parentWindow) does not contain anchorTTY then return "no-anchor"
+            set createdTab to do script in new tab launchLine next to parentWindow
+        end if
+        try
+            set terminalID to tty of createdTab
+            set custom title of createdTab to tabName
+            set title displays custom title of createdTab to true
+            activate
+            if groupID is 0 then
+                repeat with w in windows
+                    try
+                        if (tty of every tab of w) contains terminalID and (custom title of every tab of w) contains tabName then return (id of w as text) & ":" & terminalID
+                    end try
+                end repeat
+            end if
+        end try
+        return "opened"
+    end tell
+end run"""
+
+
+def terminal_tab(script, title, anchor):
+    """Return a verified window and tty pair, or use standalone windows on older Macs."""
+    if anchor is not False:
+        window, tty = anchor or ("0","")
+        try:
+            result = subprocess.run(["/usr/bin/osascript","-e",TAB_SCRIPT,"--",str(script),title,window,tty],
+                                    capture_output=True,text=True,timeout=45)
+        except subprocess.TimeoutExpired:
+            # Delivery is ambiguous. Never repeat the command automatically.
+            return False
+        if result.returncode == 0:
+            value = result.stdout.strip()
+            if value == "opened":
+                return anchor or False
+            if value == "no-anchor":
+                return terminal_tab(script,title,None)
+            if re.fullmatch(r"[0-9]+:/dev/tty[\w]+",value):
+                return tuple(value.split(":",1))
+            return False
+        # An unsupported verb or denied Automation access occurs before launch.
+        if not any(code in result.stderr for code in ("(-1743)", "(-1708)", "(-2741)", "(-2740)", "(-2743)")):
+            raise subprocess.CalledProcessError(result.returncode,result.args)
+    subprocess.run(["/usr/bin/open","-a","Terminal",str(script)],check=True,timeout=10)
+    return False
+
+
+def launch(bot, directory, anchor=None, title="Progrello"):
     # Only fixed instructions and generated identifiers go on the command line.
     args = [bot["cli"], "--name", bot["peer"], "--session-id", bot["session"],
             "--append-system-prompt", "You are a Progrello team member. On your first turn read "
@@ -54,7 +114,7 @@ def launch(bot, directory):
         with script.open("x") as out:
             out.write("#!/bin/sh\nset -eu\ncd " + shlex.quote(bot["cwd"]) + "\nexec " + shlex.join(args) + "\n")
         script.chmod(0o700)
-        subprocess.run(["/usr/bin/open", "-a", "Terminal", str(script)], check=True, timeout=10)
+        return terminal_tab(script,title,anchor)
     else:
         subprocess.Popen(["x-terminal-emulator", "-e", *args], cwd=bot["cwd"], start_new_session=True)
 
@@ -88,7 +148,12 @@ def provision(cfg, job):
             cfg["designs"][key] = spec
         bots = cfg["teams"][key]
         worker.write_receipt(path, cfg)
+        anchor = None
+        counts = {}
         for member, bot in bots.items():
+            role = bot["role"]
+            counts[role] = counts.get(role,0)+1
+            label = role if counts[role]==1 else f"{role} {counts[role]}"
             # Mark before opening. A retry after a lost response must not fork a session.
             if bot.get("requested"):
                 continue
@@ -98,7 +163,7 @@ def provision(cfg, job):
             bot["requested"] = True
             worker.write_receipt(path, cfg)
             try:
-                launch(bot, folder)
+                anchor = launch(bot, folder, anchor, f"{label} · {name}")
             except (OSError, subprocess.CalledProcessError):
                 bot["requested"] = False
                 (folder / (bot["session"] + ".command")).unlink(missing_ok=True)

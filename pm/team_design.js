@@ -77,7 +77,7 @@ function designTeam(key){
     const n=proposal.roles.length;
     show("Review team",`<h3>${esc(proposal.name)}</h3><p>${esc(mission)}</p>${chart()}
       ${host?`<p><strong>${esc(host.account)}</strong> · ${esc(host.workspace)}</p>
-      <p>Open ${n} Claude Code terminals, one per role. Claude usage may incur charges. Review any trust prompts in Terminal. No sprint or coding starts automatically.</p>`:
+      <p>Open ${n} Claude Code sessions, one tab per role on supported Macs. Claude usage may incur charges. Review any trust prompts in Terminal. No sprint or coding starts automatically.</p>`:
       "<p>Save this team without launching sessions. You can connect later from Teams.</p>"}
       <div class="td-actions">${button("setup","Back")}${button("approve",host?"Approve & open "+n+" sessions":"Approve team",true)}</div>`);
   }

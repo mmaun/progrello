@@ -43,3 +43,8 @@
 .tm-dialog .tm-person .pg-voice button:first-child{padding:6px}
 .tm-dialog .tm-person .pg-voice button:first-child[aria-pressed=true] span{display:inline}
 @media(min-width:521px){.tm-person .pg-voice{grid-row:auto;grid-column:auto}.tm-dialog .tm-person{grid-template-columns:minmax(95px,1fr) minmax(120px,1.5fr) auto auto}.tm-dialog .tm-person:has([data-person]){grid-template-columns:minmax(80px,1fr) auto minmax(90px,1fr) auto auto}}
+.td-thread{max-height:min(32dvh,265px);overflow:auto;overscroll-behavior:contain;padding-right:6px;margin-top:14px}
+.td-thread .td-user{width:fit-content;margin:10px 0 10px auto;max-width:88%;padding:9px 13px;max-height:none}
+.td-answer{border-left:2px solid var(--teal);padding:2px 12px;margin-bottom:6px}
+.td-answer b{color:var(--teal);font-size:13px}
+.td-answer p{margin:4px 0}

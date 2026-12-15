@@ -22,6 +22,7 @@ function designTeam(key){
   const status=message=>{if(find(".td-status"))find(".td-status").textContent=message};
   const chart=()=>`<div class="td-chart"><strong>${strategyIcon("compass")}Product Owner</strong>
      <div>${proposal.roles.slice(1).map((r,i)=>`<span>${strategyIcon(/test|qa|quality/i.test(r)?"shield":"users")}${esc(r)}</span>`).join("")}</div></div>`;
+  const conversation=[];
   function draft(){
     show("New team",`<div class="td-question">${strategyIcon("spark")}<strong>What should this team deliver?</strong></div>
       ${mission?`<div class="td-user">${esc(mission)}</div>`:""}
@@ -29,11 +30,18 @@ function designTeam(key){
       <h3>${esc(proposal.name)}</h3>${chart()}`:
       `<p class="mut">Describe the outcome, skills or constraints. I’ll suggest a team you can adjust.</p>
       ${button("example","Try a connector team ↗")}`}
-      <div class="td-compose"><textarea aria-label="Team brief" rows="3" maxlength="1800" placeholder="${proposal?"Ask for a change, e.g. add a QA engineer…":"We need a team to…"}"></textarea>
-      ${button("suggest",proposal?"Revise ↑":"Suggest team ↑",true)}</div>
+      ${conversation.length?`<div class="td-thread" role="log" aria-label="Team design conversation" tabindex="0">
+        ${conversation.map(turn=>`<div class="td-user">${esc(turn.question)}</div>
+          <div class="td-answer"><b>Progrello</b><p>${esc(turn.answer)}</p></div>`).join("")}</div>`:""}
+      <div class="td-compose"><textarea aria-label="Team brief" rows="3" maxlength="1800" placeholder="${proposal?"Ask a question or request a change…":"We need a team to…"}"></textarea>
+      ${button("suggest",proposal?"Send ↑":"Suggest team ↑",true)}</div>
       ${proposal?`<div class="td-actions">${button("edit","Edit team")}${button("setup","Choose where to run →",true)}</div>`:
       `<div class="td-actions">${button("manual","Design manually")}</div>`}`);
-    find("textarea").focus();
+    const thread=find(".td-thread");
+    if(thread)thread.scrollTop=thread.scrollHeight;
+    find("textarea").focus({preventScroll:true});
+    if(thread)find(".td-compose").scrollIntoView({block:"nearest"});
+
   }
   function edit(){
     show("Edit team",`<label>Team name ${field("name",proposal.name,"Team name",64)}</label>
@@ -120,15 +128,27 @@ function designTeam(key){
         find("textarea").focus();
       }else if(action==="suggest"){
         const text=find("textarea").value.trim().replace(/\s+/g," ");
-        if(!text)throw Error("Describe what the team should do.");
-        const next=[mission,text].filter(Boolean).join(" ");
-        status("Designing your team with local AI…");
-        const {job}=await call("suggest",{mission:next,previous:proposal});
-        while(dialog.open){
-          await new Promise(resolve=>setTimeout(resolve,800));
-          const value=await call("draft",{job});
-          if(!value.waiting){proposal=value;mission=next;draft();break}
-        }
+        if(!text)throw Error(proposal?"Ask a question or describe the change.":"Describe what the team should do.");
+        const followup=!!proposal;
+        const pending=find("[data-do=suggest]");
+        const label=pending.textContent;
+        pending.textContent=followup?"Thinking…":"Designing…";
+        status(followup?"Checking your team…":"Designing your team with local AI…");
+        try{
+          const {job}=await call("suggest",{mission:followup?mission:text,previous:proposal,
+            message:followup?text:"",history:conversation.slice(-4)});
+          while(dialog.open){
+            await new Promise(resolve=>setTimeout(resolve,800));
+            const value=await call("draft",{job});
+            if(value.waiting)continue;
+            if(followup){
+              conversation.push({question:text,answer:value.reply});
+            }else mission=text;
+            if(!followup||value.changed)proposal={name:value.name,roles:value.roles,source:value.source};
+            draft();
+            break;
+          }
+        }finally{pending.textContent=label}
       }else if(action==="manual"){
         mission=find("textarea").value;
         proposal={name:"New team",roles:["Product Owner","Developer","QA Engineer"]};edit();

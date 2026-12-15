@@ -237,3 +237,36 @@ class TeamDesignTest(unittest.TestCase):
             host.launch(bot,self.root,title="Studio-Platform-PO")
         output=subprocess.check_output([str(self.root/"sample.command")])
         self.assertEqual(output,b"\x1b]1;Studio-Platform-PO\x07\x1b]2;Studio-Platform-PO\x07")
+
+    def test_question_does_not_modify_team(self):
+        previous=dict(name="Connectors",roles=["Product Owner","Developer","Developer","QA"])
+        result=dict(action="revise",reply="Two developers can build adapters in parallel.",name="Other",roles=["QA"])
+        with patch.object(design,"HTTPConnection") as http:
+            client=http.return_value
+            client.getresponse.return_value.read.return_value=json.dumps(dict(response=json.dumps(result)))
+            job=self.api("suggest",mission="Build integrations",previous=previous,message="why doo you need 2 devs")
+            self.server.team_draft[1].result()
+            response=self.api("draft",**job)
+            self.assertFalse(response["changed"])
+            self.assertEqual(response["reply"],result["reply"])
+            self.assertEqual(response["roles"],previous["roles"])
+            self.assertEqual(response["name"],previous["name"])
+            request=json.loads(client.request.call_args.args[2])
+            self.assertEqual(json.loads(request["prompt"])["mission"],"Build integrations")
+            self.assertNotIn("roles",request["format"]["properties"])
+        self.assertFalse(design.designs(self.root))
+
+    def test_change_and_answer_failure(self):
+        previous=dict(name="Connectors",roles=["Product Owner","Developer","Developer","QA"])
+        change=dict(action="revise",name="Connectors",roles=["Developer","QA"],reply="Kept one developer and QA.")
+        with patch.object(design,"HTTPConnection") as http:
+            client=http.return_value
+            client.getresponse.return_value.read.return_value=json.dumps(dict(response=json.dumps(change)))
+            response=design.propose("Connectors",previous,"Can you remove one developer?")
+            self.assertTrue(response["changed"])
+            self.assertEqual(response["roles"],["Product Owner","Developer","QA"])
+            client.request.side_effect=OSError()
+            result=design.propose("Connectors",previous,"Why two developers?")
+            self.assertFalse(result["changed"])
+            self.assertEqual(result["roles"],previous["roles"])
+            self.assertIn("unchanged",result["reply"])

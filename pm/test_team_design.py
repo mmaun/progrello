@@ -19,7 +19,7 @@ class TeamDesignTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.root = Path(folder.name).resolve()
         pool = ThreadPoolExecutor(1)
         self.addCleanup(pool.shutdown)
         self.server = SimpleNamespace(dispatcher=None,prompt_worker=pool)
@@ -102,3 +102,38 @@ class TeamDesignTest(unittest.TestCase):
                 self.assertNotIn("untrusted",file.read_text())
                 self.assertIn("--session-id",file.read_text())
                 self.assertNotIn("--dangerously",file.read_text())
+
+    def test_wizard_ignores_browser_path_and_does_not_approve(self):
+        from concurrent.futures import Future
+        job=Future()
+        job.set_result(dict(account="desktop",workspace="/selected",host="id",profile="mac-demo",target={}))
+        self.server.folder_job=job
+        with patch.object(sys,"platform","darwin"):
+            answer=self.api("folder_status",workspace="/other")
+        self.assertEqual(answer["workspace"],"/selected")
+        self.assertNotIn("target",answer)
+        self.assertFalse(design.designs(self.root))
+
+    def test_wizard_cancel_preserves_draft(self):
+        from concurrent.futures import Future
+        job=Future()
+        job.set_exception(ValueError("cancelled"))
+        self.server.folder_job=job
+        with patch.object(sys,"platform","darwin"),self.assertRaisesRegex(ValueError,"cancelled"):
+            self.api("folder_status")
+        self.assertIsNone(self.server.folder_job)
+        self.assertFalse(design.designs(self.root))
+
+    def test_restore_requires_approved_binding(self):
+        import team_wizard
+        account="desktop"
+        info=dict(account=account,profile="mac-demo",workspace=str(self.root),host="saved")
+        cfg=self.root/".progrello-teams"/str(__import__("os").getuid())/"mac-demo"
+        cfg.mkdir(parents=True)
+        (cfg/"connections.json").write_text(json.dumps(dict(host=dict(id="saved",cwd=str(self.root)))))
+        with patch.object(Path,"home",return_value=self.root),patch.object(team_wizard,"start") as start:
+            team_wizard.restore({"team":dict(host=info)},account,None)
+            team_wizard.restore({"team":dict(host=dict(info,host="changed"),guided=True)},account,None)
+            start.assert_not_called()
+            team_wizard.restore({"team":dict(host=info,guided=True)},account,None)
+            start.assert_called_once()

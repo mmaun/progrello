@@ -36,7 +36,7 @@ Press **Ctrl+C** to stop. Restart with the same command. If the browser doesn't 
 
 Open **Teams → New team**. Describe the outcome, review the proposed roles and ask for changes or edit the chart. For local AI suggestions, start Ollama with the `qwen2.5:7b` model installed. You can also build a team manually.
 
-**Connect later** saves the roster without opening any terminals. To open one Claude Code session per role, follow the [terminal host setup](OPERATIONS.md#team-designer). This optional step requires a trusted project, a signed-in desktop account and explicit approval. The demo leaves automated sprint delivery off.
+**Connect later** saves the roster without opening any terminals. On your Mac, select **Choose project folder** and confirm the folder. Review the team before approving one Claude Code session per role. See [team setup](OPERATIONS.md#team-designer) for other desktop accounts. This optional step requires a trusted project, a signed-in desktop account and explicit approval. The demo leaves automated sprint delivery off.
 
 ## What you can explore
 
@@ -52,7 +52,7 @@ The demo keeps the scheduler and agent dispatch off. It creates fictional record
 
 ## Limits and privacy
 
-This is an early, single-user release. Keep the server on your own computer. Back up your private workspace before upgrades. Do not share generated dashboards, login links, agent credentials or local data. The optional terminal connector is experimental and requires separate macOS setup, verified sessions and potentially paid model access. Windows has not been verified.
+This is an early, single-user release. Keep the server on your own computer. Back up your private workspace before upgrades. Do not share generated dashboards, login links, agent credentials or local data. The optional terminal connector is experimental and requires a trusted project, verified sessions and potentially paid model access. Windows has not been verified.
 
 ## Guides
 

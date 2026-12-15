@@ -372,6 +372,9 @@ def main(argv=None):
         server.dispatcher = None
         server.prompt_worker = prompt_worker
         server.prompt_job = None
+        if sys.platform=="darwin":
+            prompt_worker.submit(team_design.team_wizard.restore,team_design.designs(DATA),
+                                 team_design.local_account(),team_design.probe)
         server.scheduler_enabled = not args.no_scheduler
         server.scheduler_status = {"active": server.scheduler_enabled}
         server.next_tick = 0

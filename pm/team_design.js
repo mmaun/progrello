@@ -50,18 +50,24 @@ function designTeam(key){
   async function choose(){
     host=null;
     setup=await call("setup");
-    show("Where should this team run?",`<p>Choose a Claude Code account and project on this computer.</p>
+    show("Where should this team run?",`
+      ${setup.guided?`<div class="td-local">
+        <div class="td-question">${strategyIcon("compass")}<strong>This Mac · ${esc(setup.planner)}</strong></div>
+        <p>Choose the project folder. I’ll check Claude Code and connect it for you.</p>
+        ${button("pick","Choose project folder →",true)}
+      </div>`:""}
+      ${setup.profiles.length?"<h3>Recent projects</h3>":""}
       ${setup.profiles.map((profile,i)=>button("profile-"+i,esc(profile.account+" · "+profile.workspace))).join(" ")}
+      <details ${setup.guided?"":"open"}><summary>Use another desktop account</summary>
       <label>Desktop username ${field("account",setup.planner,"Account",80)}</label>
       <label>Workspace label ${field("profile","default","Workspace label",24)}</label>
-      <details ${setup.profiles.length?"":"open"}><summary>Connect a new folder</summary>
-      <ol><li>Sign in to Claude Code under that desktop account. Use a different label for each project.</li>
-      <li><a href="/api/pi/team-host.zip" download>Download the host</a> and extract it in that account. Open Terminal in the extracted folder containing <b>pm</b>.</li>
-      <li>Run this command and choose the trusted project folder when prompted.</li></ol>
+      <ol><li>Sign in to Claude Code in the other account.</li>
+      <li><a href="/api/pi/team-host.zip" download>Download the host</a> and extract it there. Open Terminal in the folder containing <b>pm</b>.</li>
+      <li>Run this command and choose the trusted folder.</li></ol>
       <code>python3 -I pm/team_host.py --planner ${esc(setup.planner)} --profile <span id="td-profile">default</span></code>
-      <p>Confirm access, leave Terminal open and check the connection here. Only grant access to a planner you trust.</p></details>
+      <p>Confirm access and leave Terminal open.</p>${button("probe","Check connection")}</details>
       ${setup.managed?"":'<p class="mut">Demo mode opens terminals only. Automatic sprint dispatch requires the managed planner.</p>'}
-      <div class="td-actions">${key?"":button("back","Back")+button("later","Connect later")}${button("probe","Check connection",true)}</div>`);
+      <div class="td-actions">${key?"":button("back","Back")+button("later","Connect later")}</div>`);
     find('[data-field="profile"]').oninput=e=>{
       const value=e.target.value.trim();
       find("#td-profile").textContent=/^[a-z0-9][a-z0-9-]{0,23}$/.test(value)?value:"invalid-label";
@@ -140,11 +146,22 @@ function designTeam(key){
       }else if(action==="setup")await choose();
       else if(action==="back")draft();
       else if(action==="later")review();
+      else if(action==="pick"){
+        status("Checking Claude Code…");
+        let result=await call("pick_folder");
+        while(result.waiting&&dialog.open){
+          status("Choose a folder in the Mac window and select Connect folder. I’ll verify the connection.");
+          await new Promise(resolve=>setTimeout(resolve,800));
+          if(!dialog.open)return;
+          result=await call("folder_status");
+        }
+        if(dialog.open){host=result;review()}
+      }
       else if(action==="probe"||action.startsWith("profile-")){
         const choice=action==="probe"?{account:find('[data-field="account"]').value.trim(),
           profile:find('[data-field="profile"]').value.trim()}:setup.profiles[Number(action.slice(8))];
         if(!/^[a-z0-9][a-z0-9-]{0,23}$/.test(choice.profile))throw Error("Use lowercase letters, digits or hyphens for the workspace label.");
-        host=await call("probe",choice);review();
+        host=await call("probe",{...choice,external:true});review();
       }else if(action==="approve"){
         if(!key){
           const saved=await call("approve",{...proposal,mission,launch:!!host,...host});
@@ -155,7 +172,7 @@ function designTeam(key){
       }else if(action==="open")openTeam();
       else await check(action);
     }catch(error){
-      if(key&&!action.startsWith("profile-")&&action!=="probe"&&action!=="setup"){
+      if(key&&action!=="pick"&&!action.startsWith("profile-")&&action!=="probe"&&action!=="setup"){
         show("Team saved",`<p>${esc(error.message)}</p><div class="td-actions">${button("status","Check again")}${button("open","View team",true)}</div>`);
       }else status(error.message);
     }finally{body.inert=false;busy=false}

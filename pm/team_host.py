@@ -113,6 +113,7 @@ def main():
     parser.add_argument("--planner", required=True, help="Local username running Progrello")
     parser.add_argument("--workspace", type=Path)
     parser.add_argument("--profile", default="default", type=profile_name)
+    parser.add_argument("--wizard", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     owner = os.getuid()
     if not owner:
@@ -154,10 +155,19 @@ def main():
         host=dict(id=uuid.uuid4().hex, root=str(root), cli=cli, cwd=str(cwd)))
     if cfg["host"]["cwd"] != str(cwd) or cfg["worker_uid"] != owner or cfg["planner_uid"] != planner:
         parser.error("Restart with the original project directory or use a different --profile label.")
-    print(f"Allow {args.planner} to open Claude terminals and send assignments in {cwd} as "
-          f"{pwd.getpwuid(owner).pw_name}? Only trust a planner you control.")
-    if input("Type yes to start the host: ").strip() != "yes":
-        return
+    if args.wizard:
+        if planner != owner or sys.stdin.isatty():
+            parser.error("Wizard setup requires the same local planner account.")
+        # A dedicated pipe ties this helper to the dashboard process.
+        def wait_for_planner():
+            sys.stdin.buffer.read()
+            os._exit(0)
+        threading.Thread(target=wait_for_planner,daemon=True).start()
+    else:
+        print(f"Allow {args.planner} to open Claude terminals and send assignments in {cwd} as "
+              f"{pwd.getpwuid(owner).pw_name}? Only trust a planner you control.")
+        if input("Type yes to start the host: ").strip() != "yes":
+            return
     worker.write_receipt(path, cfg)
     shutil.copyfile(worker.__file__, root / "worker.py")
     worker.LIVE_TERMINALS = True

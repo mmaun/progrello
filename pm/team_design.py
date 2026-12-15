@@ -9,6 +9,8 @@ import estimate_worker as worker
 import pi_planning as pi
 import prompt_repository
 import team_host
+import team_wizard
+import sys
 
 FILE = "designed_teams.json"
 
@@ -136,16 +138,27 @@ def finish(server,data):
             traceback.print_exc()
 
 
+def is_guided(host):
+    return bool(host and host["account"]==local_account() and host["profile"] in team_wizard._children)
+
+
 def api(server,data,portfolio,body):
     action = body.get("action")
     saved = designs(data)
     if action == "setup":
-        return dict(planner=local_account(), managed=bool(server.dispatcher),
+        return dict(planner=local_account(), guided=sys.platform=="darwin", managed=bool(server.dispatcher),
                     profiles=list({(x["host"]["account"],x["host"]["profile"]):dict(
                         account=x["host"]["account"],profile=x["host"]["profile"],workspace=x["host"]["workspace"])
                         for x in saved.values() if x.get("host")}.values()))
+    if action in ("pick_folder","folder_status"):
+        return team_wizard.request(server,body,local_account(),probe)
     if action == "probe":
-        info = probe(body.get("account"),body.get("profile","default"))
+        try:
+            info = probe(body.get("account"),body.get("profile","default"))
+        except ValueError:
+            if sys.platform=="darwin" and body.get("account")==local_account() and not body.get("external"):
+                return team_wizard.request(server,body,local_account(),probe)
+            raise
         return {k:v for k,v in info.items() if k!="target"}
     if action == "suggest":
         task = getattr(server,"team_draft",None)
@@ -178,7 +191,7 @@ def api(server,data,portfolio,body):
                        agent="claude",programme=None,last_seen=None) for i,role in enumerate(roles)]
         team = dict(id=key,name=name,mission=mission,named=people,workspace=[],active_epics=[],completed_epics=[],
                     roster=None,designed=True)
-        saved[key] = dict(team=team,approved=pi.now(),host=host)
+        saved[key] = dict(team=team,approved=pi.now(),host=host,guided=is_guided(host))
         pi.save_json(data, FILE, saved)
         if host:
             server.team_jobs = getattr(server,"team_jobs",{})
@@ -193,6 +206,7 @@ def api(server,data,portfolio,body):
         if host["host"] != body.get("host") or host["workspace"] != body.get("workspace"):
             raise ValueError("Check the host again.")
         item["host"] = host
+        item["guided"] = is_guided(host)
         pi.save_json(data,FILE,saved)
     if not item["host"]:
         return dict(unpaired=True)

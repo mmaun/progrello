@@ -231,3 +231,58 @@ class Coordination(unittest.TestCase):
         self.assertFalse(ch['queued_intents'])
         po_channel.receive(self.b,ch,dict(m,id='a'*24,parent=first,text='First'))
         self.assertNotIn('pending',ch)
+
+    def test_early_work_needs_owner_po_and_clear_dependencies(self):
+        from datetime import timedelta
+        b=self.b
+        s=b['stories'][0]
+        day=self.day
+        later=(datetime.fromisoformat(day)+timedelta(days=1)).date().isoformat()
+        b['end']=later
+        s.update(status='To do',start=later,end=later)
+        self.a['scope']=autonomy.fingerprint(b)
+        b['holds']=['Review required']
+        self.assertFalse(cm.early_candidate(b,s,day))
+        b['holds']=[]
+        with patch.object(cm,'roster_context',return_value=({'Dev':'Engineer'},[],{})):
+            cm.reconcile(self.state,b,dict(early_starts=[dict(story='A',evidence='Dependencies cleared')]),day)
+        self.assertFalse(cm.advance_ready(b,day))
+        job=next(execution.jobs('blue',self.state,day))
+        execution.accept(self.state,'blue',job,dict(reply='Capacity confirmed',can_start=True),[])
+        self.assertTrue(cm.advance_ready(b,day))
+        self.assertEqual((s['start'],s['end']),(day,later))
+        self.assertEqual(b['activity'][-1]['actor'],'Progrello')
+
+    def test_preparation_and_handover_are_separate_from_review(self):
+        day=self.day
+        b=self.b
+        slot=dict(member='QA',story='A',start='2099-01-01',end='2099-01-02')
+        self.c['results']['A']=dict(at=cm.pi.now(),files=['tests'],review='Ready')
+        with patch.object(cm,'roster_context',return_value=({'Dev':'Engineer','QA':'Tester'},[slot],{})):
+            cm.prepare(self.state,b,day)
+            jobs=list(execution.jobs('blue',self.state,day))
+            self.assertEqual(len(jobs),2)
+            for j in jobs:
+                p=execution.payload(self.state,'blue',j)
+                self.assertTrue(p['read_only'])
+                self.assertFalse(p['release'])
+                execution.accept(self.state,'blue',j,dict(reply='Evidence summary'),[])
+            cm.prepare(self.state,b,day)
+            j,=execution.jobs('blue',self.state,day)
+            p=execution.payload(self.state,'blue',j)
+            self.assertEqual(p['handover'],'Evidence summary')
+            self.assertFalse(p['artifacts'])
+            self.assertEqual(j['member'],'QA')
+
+    def test_reviewer_receives_previous_and_current_revision_only(self):
+        b=self.b
+        x=b['execution']
+        for at,owner in [('one','Dev'),('two','Dev'),('other','Someone'),('three','Dev')]:
+            self.a['cycles'][at]=dict(results={'A':dict(owner=owner,at=at,workspace='/work/'+at)})
+        x['consults']={'q':dict(story='A',availability=True,member='Lead',reply='Reviewer confirmed')}
+        r=dict(date=self.day,scope=self.a['scope'],story='A',member='QA',question='Check receipt',packet='Evidence',
+               window=[self.day,self.day],review=False)
+        p=cm.consultation(b,r,self.day)
+        self.assertEqual([v['workspace'] for v in p['context']['revisions']],['/work/two','/work/three'])
+        self.assertEqual(p['context']['coordination'][0]['reply'],'Reviewer confirmed')
+        self.assertIn('No formal review',p['task'])

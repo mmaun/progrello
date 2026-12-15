@@ -744,12 +744,16 @@ class Dispatcher:
                                 problem=authority.gate(Path(data),current_board,event,payload,info['reference'])
                                 policy_hold=bool(problem)
                             if problem and event['kind']=='peer_review' and problem in ('Declined by policy','Declined by founder','Closed without dispatch'):
-                                execution.locate(state,team['id'],event)[1].update(reply=problem,answered=pi.now())
+                                execution.locate(state,team['id'],event)[1].update(reply=problem,answered=pi.now(),denied=True)
                                 pi.save_json(data,sprints.FILE,state)
                                 continue
                             if problem and event['kind']=='local_work' and problem in ('Declined by policy','Declined by founder','Closed without dispatch'):
                                 cycle=execution.locate(state,team['id'],event)[1]
-                                cycle.update(phase='waiting',summary=problem,updated=pi.now())
+                                if cycle.get('parallel'):
+                                    cycle['queue']=[i for i in cycle['queue'] if i['id']!=event['story']]
+                                    cycle['issues'][event['member']]=problem
+                                if not cycle.get('parallel') or not cycle['queue']:
+                                    cycle.update(phase='waiting',summary=problem,updated=pi.now())
                                 pi.save_json(data,sprints.FILE,state)
                                 continue
                             if problem=='Terminal busy' and session_brief:
@@ -795,7 +799,7 @@ class Dispatcher:
                         if binding:self.records[eid]['decision_binding']=binding
                         pi.save_json(PRIVATE,'delivery.json',self.records)
                         future=delivery.submit(self.pool,PRIVATE,key,fn,target,payload)
-                        if event['kind'] in ('estimate','verify','readiness','availability','support','delivery','assignment_check'):
+                        if event.get('independent') or event['kind'] in ('estimate','verify','readiness','availability','support','delivery','assignment_check','peer_review'):
                             self.parallel[eid]=future
                             if len(self.parallel)<4:continue
                             self.rotate()
@@ -806,6 +810,8 @@ class Dispatcher:
                     self.active = None
                     answer=future.result()
                     if not isinstance(answer,dict):raise ValueError('Expected structured response')
+                    if event['kind'] in execution.KINDS and answer.get('error') in ('rate_limit_exceeded','usage_limit_reached'):
+                        raise ValueError('usage_limit_reached')
                     if event['kind']=='brief' and settings:
                         sprints.require(answer.get('action')!='sprint_plan','Engineering estimates required')
                     if event['kind']=='brief' and settings and answer.get('action')=='sprint_draft':
@@ -899,6 +905,15 @@ class Dispatcher:
                         self.records[eid]=dict(offline=True,problem='Engineering connector offline',next=time.time()+20)
                         b=sprints.find(state['briefs'],event['id'])
                         b['estimation'].setdefault('offline',{})[event['member']]=True
+                        pi.save_json(data,sprints.FILE,state)
+                        pi.save_json(PRIVATE,'delivery.json',self.records)
+                        return
+                    if event['kind'] in execution.KINDS and any(t in str(exc).lower() for t in ('rate_limit_exceeded','usage_limit_reached','usage limit reached','rate limit exceeded','http 429')):
+                        attempts=record.get('attempts',0)+1
+                        delay=min(3600,300*2**min(attempts-1,4))
+                        label='Usage limit · retry in '+str(delay//60)+' min'
+                        self.records[eid]=dict(attempts=attempts,failure=True,problem=label,next=time.time()+delay)
+                        execution.issue(state,team['id'],event,label)
                         pi.save_json(data,sprints.FILE,state)
                         pi.save_json(PRIVATE,'delivery.json',self.records)
                         return

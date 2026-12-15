@@ -57,3 +57,10 @@ const recovered=ctx.sprintFeed({start:day,end:day,stories,execution:{channel:{re
 assert.equal(recovered.length,1);
 assert.equal(recovered[0].text,"Check the plan");
 assert.match(recovered[0].kind,/Recovered/);
+const active={enabled:true,current:"a",cycles:{a:{phase:"local_work",queue:[{id:"A",owner:"Dev"}],issues:{Dev:"Awaiting reply"},results:{}}}};
+const team={stories,end:day,session_links:[{name:"Dev",connected:true}],execution:{autonomy:active}};
+assert.equal(ctx.sprintActivity(team,day)[0].label,"Assigned");
+active.cycles.a.issues.Dev="Recent draft activity";
+assert.equal(ctx.sprintActivity(team,day)[0].label,"Working");
+active.cycles.a.results.A={};
+assert.equal(ctx.sprintActivity(team,day)[0].label,"PO review");

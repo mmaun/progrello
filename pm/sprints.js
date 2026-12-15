@@ -49,6 +49,36 @@ function founderContext(card){
   return {owner,title,context,next,question};
 }
 
+function sprintActivity(b,today){
+  const x=b.execution,a=x.autonomy,c=a?.cycles[a.current],active=a?.enabled&&today<=b.end;
+  const stories=b.stories.filter(s=>!["Deferred","Done","Accepted","Deployed to PRD"].includes(s.status));
+  return (b.session_links||[]).map(({name,connected})=>{
+    const queued=c?.queue?.find(q=>q.owner===name),result=c?.results[queued?.id];
+    const requests=Object.values(x.consults||{}).filter(r=>r.member===name&&r.date===today);
+    const ask=requests.find(r=>!r.reply)||requests.at(-1);
+    const issue=(queued&&c.issues?.[name])||(!ask?.reply&&ask?.issues?.[name])||"";
+    const id=queued?.id||((!ask?.reply||ask?.packet||ask?.preparation||ask?.handover||ask?.review)&&ask?.story);
+    const story=stories.find(s=>s.id===id)||stories.filter(s=>s.owner===name).sort((a,b)=>a.start.localeCompare(b.start))[0];
+    const title=story?.title||"";
+    const row=(label,detail=title,tone="muted")=>({name,label,detail,tone});
+    if(!active)return row(today>b.end?"Ended":"Paused","");
+    if(!connected)return row("Offline","Check connection","hold");
+    if(result&&!result.review)return row("PO review",title,"review");
+    if(issue==="Recent draft activity")return row("Working",title,"work");
+    if(issue&&!/Awaiting reply|Message submitted|Checking enrolled|Terminal replied/.test(issue))return row("Waiting",issue,"hold");
+    if(queued&&c.phase==="waiting")return row("Held",c.decision||c.next||title,"hold");
+    if(queued||ask&&!ask.reply)return row(issue?(ask?.preparation&&!queued?"Prep requested":"Assigned"):"Queued",title,"review");
+    if(name==="PO"||b.allocation?.some(p=>p.name===name&&p.status==="Coordinator"))return row(c?.phase==="auto_plan"?"Coordinating":c?.phase==="auto_review"?"Reviewing":"Monitoring",c?.phase==="waiting"?"Next check automatic":"Sprint delivery","review");
+    if(ask?.handover&&ask.reply)return row("Handover sent",title,"review");
+    if(ask?.packet&&ask.reply)return row("Reviewer replied",title,"review");
+    if(ask?.preparation&&ask.reply)return row("Prep reply",title,"review");
+    if(story?.status==="In review")return row("In review",title,"review");
+    if(story?.start>today)return row("Planned",story.start+" · "+title);
+    if(story?.status==="Blocked")return row("Blocked",story.note||title,"hold");
+    return row("Waiting",story?.note||title||"No current assignment");
+  });
+}
+
 function sprintFeed(b,brief,standups=[]){
   const x=b.execution||{},items=[];
   const date=at=>at?new Date(at).toLocaleDateString("sv-SE",{timeZone:"Europe/London"}):"";
@@ -122,7 +152,7 @@ function sprintFeed(b,brief,standups=[]){
     }
   }
   for(const [id,r] of Object.entries(x.consults||{})){
-    add("ask"+id,r.at,r.availability?"Progrello":"PO",r.question,r.review?"Independent review":"Availability");
+    add("ask"+id,r.at,r.availability?"Progrello":"PO",r.question,r.preparation?"Preparation":r.handover||r.packet?"Handover":r.review?"Independent review":"Availability");
     if(r.reply)add("reply"+id,r.answered,r.member,r.reply,"Team reply");
   }
   for(const change of x.schedule_changes||[]){
@@ -1131,14 +1161,18 @@ function sprintWorkspace(team,requested){
     const ready=poHealth(b),connected=ready==="Two-way connected";
     const issue=Object.values(c?.issues||{})[0];
     const recent=issue==="Recent draft activity";
-    const working=c?.phase==="local_work"&&a.enabled&&(issue==="Awaiting reply"||recent)?c.queue[0]?.id:null;
+    const activity=sprintActivity(b,today);
+    const working=activity.filter(r=>r.tone==="work").length;
+    const assigned=activity.filter(r=>["Assigned","Prep requested","Queued"].includes(r.label)).length;
+    const strip=activity.map(r=>`<div class="sprint-person ${r.tone}"><strong>${member(r.name)}</strong><span>${esc(r.label)}</span><small title="${display(r.detail)}">${display(r.detail)}</small></div>`).join("");
     const stories=b.stories.filter(s=>s.status!=="Deferred"&&!completedStates.includes(s.status));
     const review=stories.filter(s=>s.status==="In review").length;
-    const waiting=stories.filter(s=>s.start<=today&&s.status!=="In review"&&s.id!==working).length;
+    const waiting=activity.filter(r=>["Held","Waiting","Blocked","Offline"].includes(r.label)).length;
     const issues=issue==="Awaiting reply"||recent?"":issue||m.diagnosis;
-    const state=today>b.end?"Ended":!a?.enabled?"Paused":issues?"Check progress":c?.phase==="waiting"?"Waiting":c?.phase==="auto_review"?"PO reviewing":c?.phase==="auto_plan"?"PO coordinating":recent?"Working":working?"Assigned":"Queued";
+    const state=today>b.end?"Ended":!a?.enabled?"Paused":issues?"Check progress":c?.phase==="waiting"?(assigned?"Coordinating":"Waiting"):c?.phase==="auto_review"?"PO reviewing":c?.phase==="auto_plan"?"PO coordinating":recent?"Working":working?"Assigned":"Queued";
     const count=(b.decision_cards||[]).length+Number(!!c?.decision)+scheduleChoices(b).length;
-    return `<div class="execution-line">${chip(state,state==="Check progress"?"amber":"teal")}<span>${working?member(c.queue[0].owner)+(recent?" · recent draft":" · awaiting reply"):"No active assignment"}</span><span>${review} in review</span><span>${waiting} waiting</span><span>${count} decision${count===1?"":"s"}</span><span>${display(ready)}</span>${m.checked?`<span>Checked ${esc(londonTime(m.checked))}</span>`:""}</div>
+    return `<div class="execution-line">${chip(state,state==="Check progress"?"amber":"teal")}<span>${working} working · ${assigned} assigned or queued</span><span>${review} in review</span><span>${waiting} waiting</span><span>${count} decision${count===1?"":"s"}</span><span>${display(ready)}</span>${m.checked?`<span>Checked ${esc(londonTime(m.checked))}</span>`:""}</div>
+      <div class="sprint-people">${strip}</div>
       ${issues?`<small>${display(issues)}</small>`:""}${c?.decision?`<p>${display(c.decision)}</p>`:""}`;
   }
   function sprintIntro(b,feed,today){

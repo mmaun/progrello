@@ -90,8 +90,11 @@ def jobs(team,state,today):
         if ch and not ch.get('answered') and not ch.get('offline'):
             yield dict(kind='po_link',id=b['id'],version=ch['id'],at=ch['at'])
         yield from handoffs.jobs(b)
+        reserved={i['owner'] for i in b.get('execution',{}).get('autonomy',{}).get('cycles',{}).get(
+            b.get('execution',{}).get('autonomy',{}).get('current'),{}).get('queue',[])}
         for key,r in b.get('execution',{}).get('consults',{}).items():
-            if 'reply' not in r and coordination.consult_valid(b,r,today):
+            if 'reply' not in r and r['member'] not in reserved and coordination.consult_valid(b,r,today):
+                if 'Retries exhausted' not in r.get('issues',{}).values():reserved.add(r['member'])
                 yield dict(kind='peer_review',id=b['id'],version=key,member=r['member'],at=r['at'],story=r['story'])
         yield from autonomy.jobs(b,today)
         for key,r in b.get('execution',{}).get('rounds',{}).items():
@@ -206,6 +209,7 @@ def accept(state,team,event,answer,runs):
     if event['kind']=='peer_review':
         if 'reply' in r or not coordination.consult_valid(b,r,today):raise ValueError('Expired consultation')
         r.update(reply=pi.text(answer['reply'],4096),answered=pi.now())
+        if r.get('early'):r['can_start']=answer.get('can_start') is True
         b['execution'].setdefault('monitor',{})['support_changed']=True
         sprints.history(b,r['member'],'Replied to PO review')
         return
@@ -214,6 +218,7 @@ def accept(state,team,event,answer,runs):
         autonomy.accept(b,event,answer,today)
         if event['kind']=='auto_plan' and valid and not r.get('request') and not r.get('decision'):
             coordination.reconcile(state,b,answer,today)
+            if not r.get('hold_replan'):coordination.prepare(state,b,today)
         return
     if event['kind']=='po_link':
         if answer.get('receipt'):r['receipt']=pi.text(answer['receipt'],100)

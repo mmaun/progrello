@@ -436,3 +436,11 @@ dialog.decision-dialog[open]{display:flex;flex-direction:column;gap:12px;width:m
 .execution-line{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;color:var(--mut);font-size:12px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
 .execution-line>span:last-child{margin-left:auto}
 @media(max-width:760px){.execution-line>span:last-child{margin-left:0}}
+.sprint-people{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;margin:12px 0}
+.sprint-person{min-width:0;border:1px solid var(--line);border-radius:10px;padding:10px;display:grid;gap:5px;font-size:12px}
+.sprint-person>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sprint-person span,.sprint-person small{color:var(--mut)}
+.sprint-person span:before{content:"";display:inline-block;background:currentColor;border-radius:50%;width:7px;height:7px;margin-right:6px}
+.sprint-person.work span{color:var(--teal,#2dd4bf)}
+.sprint-person.review span:before{background:#679deb}
+.sprint-person.hold span:before{background:#e5a024}

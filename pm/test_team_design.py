@@ -100,9 +100,9 @@ class TeamDesignTest(unittest.TestCase):
             run.return_value.stdout="221:/dev/ttys013"
             worker.handle(self.cfg,dict(self.job,mission="$(echo untrusted)"))
             calls=[call.args[0] for call in run.call_args_list]
-            self.assertEqual(calls[0][-3:],["Product Owner · Quality","0",""])
-            self.assertEqual(calls[1][-3:],["QA · Quality","221","/dev/ttys013"])
-            self.assertEqual(calls[2][-3:],["QA 2 · Quality","221","/dev/ttys013"])
+            self.assertEqual(calls[0][-3:],["Project-Quality-PO","0",""])
+            self.assertEqual(calls[1][-3:],["Project-Quality-QA","221","/dev/ttys013"])
+            self.assertEqual(calls[2][-3:],["Project-Quality-QA-2","221","/dev/ttys013"])
             self.assertEqual(run.call_count,3)
             for file in self.root.glob("*.command"):
                 self.assertNotIn("untrusted",file.read_text())
@@ -209,3 +209,31 @@ class TeamDesignTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.api("edit",team=key,**model)
         self.assertEqual(self.api("manage",team=key)["name"],"Renamed")
+
+    def test_labels_and_saved_reopen(self):
+        self.assertEqual(host.session_labels("/work/studio","PlatformTeam",
+            ["Product Owner","QAExpert","QA","QA 2","Developer"]),
+            ["Studio-Platform-PO","Studio-Platform-QA","Studio-Platform-QA-2",
+             "Studio-Platform-QA-2-2","Studio-Platform-Developer"])
+        with patch.object(host,"launch"),patch.object(host.time,"time",return_value=1):
+            worker.handle(self.cfg,self.job)
+        team=self.cfg["teams"][self.job["team"]]
+        ids=[b["session"] for b in team.values()]
+        history=self.root/".claude/projects/demo"
+        history.mkdir(parents=True)
+        (history/(ids[1]+".jsonl")).touch()
+        live=[dict(sessionId=ids[0],name=team["PO"]["peer"],state="busy")]
+        with patch.object(Path,"home",return_value=self.root),patch.object(worker.Claude,"discover",return_value=live),patch.object(host,"launch") as launch:
+            worker.handle(self.cfg,dict(self.job,operation="team_reopen"))
+            worker.handle(self.cfg,dict(self.job,operation="team_reopen"))
+            self.assertEqual([call.args[0]["session"] for call in launch.call_args_list],ids[1:])
+            self.assertTrue(team["Member 1"]["resume"])
+            self.assertFalse(team["Member 2"]["resume"])
+
+    def test_shell_emits_both_titles(self):
+        import subprocess
+        bot=dict(cli="/usr/bin/true",cwd=str(self.root),session="sample",peer="private-id")
+        with patch.object(host.sys,"platform","darwin"),patch.object(host,"terminal_tab"):
+            host.launch(bot,self.root,title="Studio-Platform-PO")
+        output=subprocess.check_output([str(self.root/"sample.command")])
+        self.assertEqual(output,b"\x1b]1;Studio-Platform-PO\x07\x1b]2;Studio-Platform-PO\x07")

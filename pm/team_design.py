@@ -77,12 +77,12 @@ def probe(account,profile="default"):
         raise ValueError("Host unavailable. Start the host in the selected account and check the username.") from None
 
 
-def connect(item):
+def connect(item,reopen=False):
     host = item["host"]
     if probe(host["account"],host["profile"]) != host:
         raise ValueError("The account or folder changed. Launch stopped.")
     team = item["team"]
-    return worker.request(host["target"],dict(operation="team_create", team=team["id"],
+    return worker.request(host["target"],dict(operation="team_reopen" if reopen else "team_create", team=team["id"],
         host=host["host"], name=team["name"], roles=[p["role"] for p in team["named"]], mission=team["mission"]))
 
 
@@ -228,9 +228,14 @@ def api(server,data,portfolio,body):
     if not hasattr(server,"team_jobs"):
         server.team_jobs = {}
     jobs = server.team_jobs
+    if action=="reopen" and key not in jobs:
+        if not item.get("peers") or not item.get("guided") or body.get("confirm") is not True:
+            raise ValueError("Confirm reopening the paired sessions first.")
+        getattr(server,"team_checks",{}).pop(key,None)
+        jobs[key] = server.prompt_worker.submit(connect,item,True)
     if action in ("launch","attach") and key not in jobs:
         jobs[key] = server.prompt_worker.submit(connect,item)
-    if action not in ("launch","attach","status"):
+    if action not in ("launch","attach","status","reopen"):
         raise ValueError("Unknown team action.")
     if key in jobs:
         return dict(waiting=True)
@@ -244,4 +249,6 @@ def api(server,data,portfolio,body):
     if not checks[key].done():
         return dict(checking=True)
     rows = checks.pop(key).result()
-    return dict(rows=rows, failed=item.get("failed",[]),managed=bool(server.dispatcher))
+    labels=team_host.session_labels(item["host"]["workspace"],item["team"]["name"],
+                                    [p["role"] for p in item["team"]["named"]])
+    return dict(rows=rows,labels=labels,guided=bool(item.get("guided")), failed=item.get("failed",[]),managed=bool(server.dispatcher))

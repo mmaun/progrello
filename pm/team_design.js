@@ -88,7 +88,7 @@ function designTeam(key){
   async function check(action="status"){
     clearTimeout(timer);
     if(!dialog.open)return;
-    const result=await call(action,{team:key,...host});
+    const result=await call(action,{team:key,...host,confirm:action==="reopen"});
     if(!dialog.open)return;
     if(result.unpaired)return choose();
     if(result.checking){
@@ -103,10 +103,10 @@ function designTeam(key){
     show("Claude sessions",`<h3>${esc(proposal.name)} · ${ready} / ${total} verified</h3>
       ${proposal.roles.map((role,i)=>{
         const id=i?"Member "+i:"PO", r=rows[id];
-        return `<div class="td-state"><strong>${esc(role)}</strong><span>${esc(result.failed?.includes(id)?"Launch failed":r?.status||(result.retry?"Launch incomplete":"Waiting for host"))}</span></div>`;
+        return `<div class="td-state"><strong>${esc(result.labels?.[i]||role)}</strong><span>${esc(result.failed?.includes(id)?"Launch failed":r?.status||(result.retry?"Launch incomplete":"Waiting for host"))}</span></div>`;
       }).join("")}
       <p>${complete?(result.managed?"Connected. Send a brief when you’re ready.":"Terminals verified. Automatic dispatch is off in demo mode."):"Check Terminal for sign-in and folder trust prompts."}</p>
-      <div class="td-actions">${button(result.retry||result.failed?.length?"launch":"status",result.retry||result.failed?.length?"Retry launch":"Check again")}${button("open","View team",true)}</div>`);
+      <div class="td-actions">${result.guided&&Object.values(rows).some(r=>r.status==="Terminal not open")?button("ask-reopen","Open missing tabs"):""}${button(result.retry||result.failed?.length?"launch":"status",result.retry||result.failed?.length?"Retry launch":"Check again")}${button("open","View team",true)}</div>`);
     if(!complete&&!result.retry&&++attempts<25)timer=setTimeout(()=>run("status"),3000);
   }
   async function run(action){
@@ -169,6 +169,10 @@ function designTeam(key){
           if(!host)return openTeam();
           await check("status");
         }else await check("attach");
+      }else if(action==="ask-reopen"){
+        clearTimeout(timer);
+        show("Open missing tabs?",`<p>Reopen closed sessions for <strong>${esc(proposal.name)}</strong> with their saved IDs. Open sessions stay unchanged. Claude usage may incur charges.</p>
+          <div class="td-actions">${button("status","Cancel")}${button("reopen","Open tabs",true)}</div>`);
       }else if(action==="open")openTeam();
       else await check(action);
     }catch(error){

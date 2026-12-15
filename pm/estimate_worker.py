@@ -289,7 +289,7 @@ def live_delivery(bot,job,root,timeout=220):
 def handle(cfg,job):
     import time
     mode=job.get('operation','estimate')
-    if cfg.get('host') and mode in ('team_probe','team_create'):
+    if cfg.get('host') and mode in ('team_probe','team_create','team_reopen'):
         import team_host
         return team_host.provision(cfg,job)
     team=cfg['teams'][job['team']]

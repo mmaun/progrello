@@ -102,3 +102,9 @@ In **Sprint → Ask your PO → Already resolved**, choose an outcome and option
 4. Use **Teams → Claude sessions** to check identity and availability. The managed planner also prepares the PO inbox and registers team members. No sprint is approved or started by team creation. The standalone demo has no automatic dispatch. Use the same account and label to restart the host. Stop it with Ctrl+C. This does not close existing terminals. A closed or mismatched session is not silently replaced.
 
 The terminal host uses a local Unix socket with account checks. Anyone controlling the planner account can ask a running host to open terminals and deliver work with the host account's permissions. This is not an isolation boundary for mutually untrusted users. The host stores private role files, session identities and receipts under `~/.progrello-teams/`. The dashboard stores team designs under `data/`. Keep both private. Use macOS Terminal. Linux terminal launching with `x-terminal-emulator` is experimental. Windows is unsupported.
+
+### Identify a session
+
+On a Mac, the launcher labels each tab with its project, team and role, for example `Studio-Platform-PO`. Repeated roles are numbered. The Claude sessions panel shows the same labels. Labels describe the original pairing. The connector verifies the full saved session ID and working directory before dispatch.
+
+For wizard-connected teams, **Claude sessions → Open missing tabs** asks for confirmation before opening closed sessions. It skips existing peers and recently launched sessions. It uses the saved session ID and requests a resume when local Claude history exists. Older teams keep their internal peer names. This does not automatically start a sprint.

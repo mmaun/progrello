@@ -35,17 +35,18 @@ function initiativeEditor(item){
     });
 }
 
-function chooseRefinement(item,send){
+function chooseRefinement(item,send,resolve=false){
   const team=P.teams.find(t=>t.id===item.team);
   const choices=item.epics.flatMap(e=>e.features.map(f=>({
-    id:f.id,title:f.title,epic:e.title,pending:f.stories.filter(s=>!s.ready)
+    id:f.id,title:f.title,epic:e.title,pending:f.stories.filter(s=>!s.ready&&(!resolve||s.review))
   }))).filter(f=>f.pending.length);
-  const dialog=initiativeDialog("Refine with team",`
+  const dialog=initiativeDialog(resolve?"Resolve blockers":"Refine with team",`
     <div class="in-select"><b>Choose features</b><output>0 selected</output>
-    <button class="pi-button" type="submit" disabled>Refine selected</button></div>
+    <button class="pi-button" type="submit" disabled>${resolve?"Resolve selected":"Refine selected"}</button></div>
+    ${resolve?'<label>Optional context for the team<textarea rows="2" maxlength="3000" name="context"></textarea></label>':""}
     ${choices.map(f=>`<label class="in-choice"><input type="checkbox" name="feature" value="${esc(f.id)}">
       <span>${esc(f.title)}<small>${item.epics.length>1?esc(f.epic)+" · ":""}${f.pending.length} stor${f.pending.length===1?"y":"ies"}</small></span></label>`).join("")}`,
-    form=>send(undefined,form.getAll("feature")));
+    form=>send(form.get("context"),form.getAll("feature")));
   const submit=dialog.querySelector("[type=submit]");
   dialog.onchange=()=>{
     const ids=new FormData(dialog.querySelector("form")).getAll("feature");
@@ -63,24 +64,32 @@ function initiativeCard(item,allocated){
   const features=epics.flatMap(e=>e.features),stories=features.flatMap(f=>f.stories);
   const ready=stories.filter(s=>s.ready).length;
   const available=stories.filter(s=>s.ready&&!allocated.includes(s.id)).length;
+  const latest=features.filter(f=>item.refinement?.features?.includes(f.title)).flatMap(f=>f.stories);
   const refined=stories.some(s=>s.review);
   const effort=s=>s.review?s.estimate:s.hours;
   const hours=stories.every(effort)?stories.reduce((n,s)=>n+effort(s),0)+" h":"Unknown";
   const step={"Draft":0,"Review":1,"Approved":2,"Needs refinement":2,"Ready for sprint":3}[stage];
   const act=(a,label,primary=false)=>`<button class="pi-button ${primary?"":"pi-secondary"}" data-initiative="${a}">${label}</button>`;
-  const waiting={generate:"PO drafting backlog…",revise:"PO revising scope…",discuss:"Waiting for the PO…",refine:"Checking estimates with engineering and the PO…"};
+  const blocked=stories.filter(s=>s.review&&s.ready===false);
+  const decisions=[...new Set(blocked.map(s=>s.decision).filter(Boolean))];
+  const waiting={resolve:esc(item.progress||"Contacting the PO…"),generate:"PO drafting backlog…",revise:"PO revising scope…",discuss:"Waiting for the PO…",refine:"Checking estimates with engineering and the PO…"};
   const actions=busy?`<span role="status">${waiting[busy]}</span>`:!team?"Team unavailable":
     stage==="Draft"?act("generate","Generate backlog",true)+act("edit","Edit draft"):
     stage==="Rejected"?"":stage==="Ready for sprint"?`<a class="pi-button" href="#/sprints/${encodeURIComponent(item.team)}">Sprints · ${available} available →</a>`:
-    (stage==="Review"?act("approve","Approve backlog",true):act("refine","Refine with team",true))+
+    (stage==="Review"?act("approve","Approve backlog",true):((blocked.length?act("resolve","Resolve blockers",true):"")+act("refine","Refine with team",!blocked.length)))+
       (stories.some(s=>allocated.includes(s.id))?"":act("revise","Request changes"))+act("discuss","Discuss")+(stage==="Review"?act("reject","Reject"):"");
   return `<article class="in-card" data-item="${esc(id)}">
     <div class="td-actions"><div><small class="mut">${esc(team?.name||"Archived team")}</small><h3>${esc(title)}</h3></div>
       <strong>${esc(stage)}</strong></div>
     ${step===undefined?"":`<div class="in-track">${["Brief","Review","Refinement","Ready"].map((label,i)=>`<span class="${i<=step?"on":""}">${label}</span>`).join("")}</div>`}
-    ${item.refinement?`<p><b>${esc(item.refinement.features.join(", "))}</b> · ${esc(item.refinement.summary)}</p>
+    ${item.refinement?`<p><b>${esc(item.refinement.features.join(", "))}</b> · ${latest.filter(s=>s.ready).length}/${latest.length} ready · ${esc(item.refinement.summary)}</p>
     <details><summary>Initiative summary</summary><p>${esc(summary)}</p></details>`:summary?`<p>${esc(summary)}</p>`:""}
-    ${stories.length?`<div class="in-stats"><span>${epics.length} epic${epics.length===1?"":"s"}</span><span>${features.length} feature${features.length===1?"":"s"}</span><span>${stories.length} stor${stories.length===1?"y":"ies"}</span><span>${hours} · ${stories.every(s=>s.review)?"Engineering":refined?"Mixed estimates":"PO estimate"}</span>${refined?`<span>${ready}/${stories.length} ready</span>`:""}</div>`:""}
+    ${stories.length?`<div class="in-stats"><span>${epics.length} epic${epics.length===1?"":"s"}</span><span>${features.length} feature${features.length===1?"":"s"}</span><span>${stories.length} stor${stories.length===1?"y":"ies"}</span><span>${hours} · ${stories.every(s=>s.review)?"Engineering":refined?"Mixed estimates":"PO estimate"}</span>${refined?`<span>${ready}/${stories.length} ready overall</span><span>${stories.filter(s=>!s.review).length} unrefined</span>`:""}</div>`:""}
+    ${Object.keys(item.refinement?.peer_answers||{}).length?`<details><summary>Team confirmations</summary>
+      ${Object.entries(item.refinement.peer_answers).map(([name,reply])=>`<details><summary>${esc(team?.named?.find(p=>p.name===name)?.role||name)}</summary>
+      <p>${esc(reply.question)}</p><p>${esc(reply.answer)}</p></details>`).join("")}</details>`:""}
+    ${decisions.map(q=>`<p><b>Your decision</b> · ${esc(q)}</p>`).join("")}
+    ${blocked.length?`<details><summary>Blockers · ${blocked.length}</summary>${blocked.map(s=>`<p><b>${esc(s.title)}</b> · ${esc(team?.named?.find(p=>p.name===s.owner)?.role||s.owner)}<br>${esc(s.review)}<br>Next · ${esc(s.next_action||s.engineering)}</p>`).join("")}</details>`:""}
     ${epics.map(e=>`<details><summary>${esc(e.title)} · ${e.features.length} feature${e.features.length===1?"":"s"}</summary>
       <p>${esc(e.outcome)} · ${esc(e.success)}</p>
       ${e.features.map(f=>`<details><summary>${esc(f.title)} · ${f.stories.length} stor${f.stories.length===1?"y":"ies"}</summary>
@@ -88,7 +97,7 @@ function initiativeCard(item,allocated){
         ${f.stories.map(s=>`<details><summary>${esc(s.title)} <small>${esc(s.priority)} · ${effort(s)?effort(s)+" h":"Unestimated"} ${allocated.includes(s.id)?"· Selected":s.ready?"· Ready":s.review?"· Blocked":refined?"· Unrefined":""}</small></summary>
           <p>${esc(s.story)}</p><p>${esc(s.acceptance)}</p>
           <p>Dependencies · ${esc(s.dependencies)}<br>Enablers · ${esc(s.enablers)}</p>
-          <p>${esc(s.owner)} ${s.engineering?"· "+esc(s.engineering):""}</p>${s.review?`<p>PO · ${esc(s.review)}</p>`:""}</details>`).join("")}</details>`).join("")}</details>`).join("")}
+          ${s.proposal?`<p>PO proposal · ${esc(s.proposal)}</p>`:""}<p>${esc(s.owner)} ${s.engineering?"· "+esc(s.engineering):""}</p>${s.review?`<p>PO · ${esc(s.review)}</p>`:""}</details>`).join("")}</details>`).join("")}</details>`).join("")}
     ${messages.at(-1)?.by==="PO"?`<p><b>PO</b> · ${esc(messages.at(-1).text)}</p>`:""}
     <details><summary>Brief${messages.length?" & discussion":""}</summary><p>${esc(item.brief)}</p>
       ${messages.map(m=>`<p><b>${esc(m.by)}</b> · ${esc(m.text)}</p>`).join("")}</details>
@@ -117,7 +126,7 @@ async function loadInitiatives(){
         await piRequest("initiatives",{action,id:item.id,version:item.version,team:item.team,message,features});
         await loadInitiatives();
       };
-      if(action==="refine")return chooseRefinement(item,send);
+      if(action==="refine"||action==="resolve")return chooseRefinement(item,send,action==="resolve");
       if(["discuss","revise"].includes(action))return initiativeDialog(button.textContent,`
         <label>${action==="discuss"?"What would you like to ask?":"What should the PO change?"}<textarea required name="message" rows="4" maxlength="1000"></textarea></label>
         <button class="pi-button">Send to PO</button>`,form=>send(form.get("message")));

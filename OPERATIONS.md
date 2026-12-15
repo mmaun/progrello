@@ -118,3 +118,11 @@ For wizard-connected teams, **Claude sessions → Open missing tabs** asks for c
 5. In **Sprints → Choose ready stories**, select scope and optionally a start date. **Kick off sprint planning** starts team planning. Selected work is reserved. Unselected and explicitly deferred stories remain available. Sprint approval and starting delivery are separate actions.
 
 Existing plans are preserved. Scope already selected for a sprint is locked against replacement. Use a follow-up initiative for additional work. The planner adds refined records to the team’s planning context without rewriting the portfolio snapshot.
+
+### Resolve refinement blockers
+
+In Backlog, open **Resolve blockers**, select affected features and optionally supply context or a decision. **Resolve selected** contacts the paired PO and the assigned engineers for previously reviewed, blocked stories only. The context is shared with those recipients. Keep credentials and sensitive records out of it.
+
+The PO proposes clarifications and may consult enrolled owners from the selected features in dependency order. Each reviewer receives the preceding replies. Expand **Team confirmations** to read the latest exchange. Assigned engineers reassess estimates and dependencies, and the PO checks their replies. Follow-up rounds require a concrete revised proposal and stop after three engineering rounds. These requests use your agent allowance. A missing confirmation keeps a story blocked. Expand **Blockers** for the issue, engineering owner and next action. Founder questions appear separately. When needed, include your answer as context on the next pass.
+
+The review saves planning notes and confirmed estimates. It does not approve changes to scope, perform implementation, start a sprint or grant operational permissions.

@@ -197,3 +197,88 @@ class Workflow(unittest.TestCase):
                          [selected['stories'][0]['id']])
         self.config['engineering']['members']['Other']['paused']=False
         self.assertEqual(self.call('refine',features=[other['id']])['stage'],'Ready for sprint')
+
+    def blocked_feature(self):
+        self.call('generate')
+        self.call('approve')
+        key=self.item['epics'][0]['features'][0]['id']
+        self.ready=False
+        self.call('refine',features=[key])
+        self.ask.reset_mock()
+        return key
+
+    def test_resolve_followup_and_founder(self):
+        key=self.blocked_feature()
+        def answers(config,request):
+            if request['task']==i.PLAN:
+                return dict(plans=[dict(id=s['id'],proposal='Use booking ID') for _,_,s in i.rows(request)])
+            if request['task']==i.RECHECK:
+                return dict(estimates=[dict(id=s['id'],hours=4,ready=True,dependencies_confirmed=True,
+                                           note='Agreed') for s in request['stories']])
+            if request['round']==1:
+                first,second=request['stories']
+                return dict(checks=[dict(id=first['id'],ready=False,note='Clarify',retry='Check payment ID'),
+                                    dict(id=second['id'],ready=True,note='Cost',decision='Approve scope change?')])
+            self.assertEqual(len(request['stories']),1)
+            return dict(checks=[dict(id=request['stories'][0]['id'],ready=True,note='Confirmed')])
+        self.ask.side_effect=answers
+        item=self.call('resolve',features=[key])
+        first,second=[s for _,_,s in i.rows(item)]
+        self.assertTrue(first['ready'])
+        self.assertFalse(second['ready'])
+        self.assertEqual(second['decision'],'Approve scope change?')
+        self.assertEqual(self.ask.call_count,5)
+        self.assertEqual(len(i.resolution_scope(item,[key])[0]['features'][0]['stories']),1)
+
+    def test_resolve_requires_evidence(self):
+        key=self.blocked_feature()
+        with self.assertRaises(ValueError):
+            self.call('resolve',features=['wrong'])
+        self.ask.assert_not_called()
+        def answers(config,request):
+            if request['task']==i.PLAN:
+                return dict(plans=[dict(id=s['id'],proposal='Use booking ID') for _,_,s in i.rows(request)])
+            if request['task']==i.RECHECK:
+                return dict(estimates=[dict(id=s['id'],hours=None,ready=True,dependencies_confirmed=False,
+                                            note='Pending') for s in request['stories']])
+            return dict(checks=[dict(id=s['id'],ready=True,note='Check') for s in request['stories']])
+        self.ask.side_effect=answers
+        item=self.call('resolve',features=[key])
+        self.assertEqual(item['stage'],'Needs refinement')
+        self.assertFalse(any(s['ready'] for _,_,s in i.rows(item)))
+
+    def test_consultation_only_with_feature_owners(self):
+        key=self.blocked_feature()
+        def replies(config,request):
+            if request['task']==i.PLAN:
+                return dict(consultations=[dict(owner='Outsider',question='Approve?')],
+                            plans=[dict(id=s['id'],proposal='Review') for _,_,s in i.rows(request)])
+        self.ask.side_effect=replies
+        item=self.call('resolve',features=[key])
+        self.assertIn('enrolled owners',item['error'])
+        self.assertEqual(self.ask.call_count,1)
+
+    def test_consultation_evidence_reaches_owner_and_po(self):
+        key=self.blocked_feature()
+        def replies(config,request):
+            if request['task']==i.PLAN:
+                return dict(consultations=[dict(owner='Engineer',question='Which field?')],
+                            plans=[dict(id=s['id'],proposal='Review') for _,_,s in i.rows(request)])
+            if request['task']==i.CONSULT:
+                return dict(answer='Use payment ID')
+            self.assertEqual(request['peer_answers']['Engineer']['answer'],'Use payment ID')
+            if request['task']==i.RECHECK:
+                return dict(estimates=[dict(id=s['id'],hours=2,ready=True,dependencies_confirmed=True,
+                                             note='Accepted') for s in request['stories']])
+            return dict(checks=[dict(id=s['id'],ready=True,note='Verified') for s in request['stories']])
+        self.ask.side_effect=replies
+        self.assertEqual(self.call('resolve',features=[key])['stage'],'Ready for sprint')
+
+    def test_busy_session_rechecks_only_before_delivery(self):
+        key=self.blocked_feature()
+        self.ask.side_effect=[ValueError('Terminal busy'),ValueError('No confirmed live dispatch')]
+        with patch('time.sleep') as sleep:
+            item=self.call('resolve',features=[key])
+        sleep.assert_called_once_with(2)
+        self.assertEqual(self.ask.call_count,2)
+        self.assertEqual(item['error'],'No confirmed live dispatch')

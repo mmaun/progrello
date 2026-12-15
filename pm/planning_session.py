@@ -158,7 +158,7 @@ def reviewed(brief,board,report,ctx,answer,config):
     gaps={c['id'] for c in checks['checks'] if c['status'] in ('pending','fail')}
     if not report['ready'] or board.get('holds'):gaps.add('alignment')
     raw=answer.get('founder_decisions')
-    q['decisions']=[dict(decision=x['decision'][:150],recommendation=x['recommendation'][:320],
+    q['decisions']=[dict(decision=x['decision'][:1000],recommendation=x['recommendation'][:800],
         **{k:x[k][:300] for k in ('supersedes','new_evidence','blocked_outcome') if isinstance(x.get(k),str)})
         for x in (raw if isinstance(raw,list) else []) if isinstance(x,dict)
         and all(isinstance(x.get(k),str) and x[k].strip() for k in ('decision','recommendation'))][:30]

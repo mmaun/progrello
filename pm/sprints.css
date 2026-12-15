@@ -403,3 +403,25 @@
 .sprint-tabs a.st-backlog{border:none;margin-left:auto;font-size:13px}
 .sprint-extras{margin-top:20px}
 @media(max-width:600px){.sprint-tabs{gap:6px}.sprint-tabs a{padding:7px 9px}.sprint-tabs a.st-backlog{display:none}}
+
+/* Planning decisions retain a separate conversation per choice. */
+dialog.decision-dialog[open]{display:flex;flex-direction:column;gap:12px;width:min(580px,94vw);max-height:92dvh;overflow:auto;border-radius:18px;margin:auto;padding:20px;line-height:1.5}
+.decision-dialog header,.decision-dialog footer,.decision-dialog form{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.decision-dialog header{justify-content:space-between;padding-bottom:12px}
+.decision-dialog h2{font-size:20px;margin:0}
+.decision-dialog small,.decision-dialog [role=status]{color:var(--mut);font-size:12px}
+.decision-dialog [role=status]:empty,.decision-dialog [hidden]{display:none!important}
+.decision-dialog [data-close]{background:none;border:none;color:var(--mut);cursor:pointer;padding:10px}
+.decision-scroll{overflow:auto;overscroll-behavior:contain;min-height:115px;max-height:47dvh;overflow-wrap:anywhere;font-size:14px}
+.decision-topic{border-left:3px solid var(--teal);padding:10px 14px;background:var(--panel2);border-radius:4px}
+.decision-topic p{margin:5px 0 0;color:var(--mut)}
+.decision-dialog article{margin:14px 4px;white-space:pre-wrap}
+.decision-dialog .mine{max-width:88%;background:var(--tint);padding:9px 14px;margin-left:auto;border-radius:14px 14px 3px 14px}
+.decision-dialog .theirs small{color:var(--teal)}
+.decision-dialog form{border:1px solid var(--line);border-radius:14px;padding:8px;background:var(--panel)}
+.decision-dialog textarea{flex:1 1 100%;width:100%;border:0;background:transparent;color:var(--text);resize:vertical;padding:6px;font:inherit}
+.decision-dialog .pg-voice{margin:0;max-width:65%}
+.decision-dialog [data-send],.decision-dialog footer [data-verdict=reject]{margin-left:auto}
+.decision-dialog .pi-button:disabled{opacity:.5;cursor:default}
+@media(max-width:520px){dialog.decision-dialog[open]{padding:12px;gap:9px}.decision-dialog .pi-button{padding:8px 10px}.decision-dialog textarea{font-size:16px}}
+.decision-dialog header{flex-wrap:nowrap}.decision-dialog header>div{min-width:0;overflow-wrap:anywhere}.decision-dialog [data-close]{flex:none}

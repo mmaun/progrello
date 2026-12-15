@@ -640,11 +640,11 @@ function sprintWorkspace(team,requested){
         title=/whether it stays/i.test(issue)?"Keep this story in the sprint? "+story.title:
           /rehearsal/i.test(issue)?"Authorise the development rehearsal for "+story.title:issue+" · "+story.title;
       }
-      decisions.push({hold:note,title:readable(title),due,note:readable(note),keep:story&&/whether it stays in sprint/i.test(note)?story.id:null});
+      decisions.push({source:{hold:note},hold:note,title:readable(title),due,note:readable(note),keep:story&&/whether it stays in sprint/i.test(note)?story.id:null});
     }
     for(const [name,h] of Object.entries(board?.follow_up?.changes||{})){
       const m=board.plan.members[name];
-      if(Number.isFinite(h)&&m.assigned>h)decisions.push({capacity:true,recommendation:board.follow_up.proposal,title:name+" · "+(m.assigned-h)+"h over capacity",note:(board.follow_up.proposal?"PO proposal · "+board.follow_up.proposal+" ":"Review scope or priority with the PO. ")+"Choose Rebalance scope below to prepare a request."});
+      if(Number.isFinite(h)&&m.assigned>h)decisions.push({source:{capacity:name},capacity:true,recommendation:board.follow_up.proposal,title:name+" · "+(m.assigned-h)+"h over capacity",note:(board.follow_up.proposal?"PO proposal · "+board.follow_up.proposal+" ":"Review scope or priority with the PO. ")+"Choose Rebalance scope below to prepare a request."});
     }
     return decisions;
   }
@@ -688,20 +688,120 @@ function sprintWorkspace(team,requested){
       <p class="mut">Changes require existing authorisation. Merges, deployments and restricted operations require separate founder approval.</p></details>`:""}
       ${q.log?.length?`<details><summary>Session activity</summary>${[...q.log].reverse().map(x=>`<div>${esc(londonTime(x.at))} · ${esc(x.text)}</div>`).join("")}</details>`:""}</section>`;
   }
+  function decisionHeading(title){
+    // Legacy questions were clipped at 150 characters. Prefer a complete sentence.
+    if(title.length!==150||/[.!?]$/.test(title))return title;
+    const complete=title.match(/^.*[.!?](?=\s)/);
+    return complete?complete[0]:title.replace(/\s+\S*$/,"")+"…";
+  }
+  function discussDecision(brief,board,item,history=null){
+    const dialog=document.createElement("dialog");
+    dialog.className="sp spbox decision-dialog";
+    dialog.setAttribute("aria-labelledby","choice-heading");
+    const source=item.source;
+    const endpoint="sprints?team="+encodeURIComponent(team.id);
+    let thread=history, key, pending=false, poll, previous="";
+    const title=decisionHeading(item.title);
+    dialog.innerHTML=`<header><div><small>${esc(team.name)} · ${esc(board.name)} · Planning</small>
+      <h2 id="choice-heading">Discuss with PO</h2></div><button type="button" aria-label="Close discussion" data-close>✕</button></header>
+      <div class="decision-scroll"><div class="decision-topic">${esc(title)}
+      ${item.recommendation?`<p><b>PO recommendation</b> ${esc(item.recommendation)}</p>`:""}</div>
+      <div role="log" aria-live="polite"></div></div>
+      <div role="status"></div>
+      <form><textarea rows="2" maxlength="1500" placeholder="Ask a follow-up…" aria-label="Message the PO"></textarea>
+      <button class="pi-button" data-send>Send</button></form>
+      <footer><small>Planning only</small><button type="button" class="pi-button pi-secondary" data-verdict="reject">Reject</button>
+      <button type="button" class="pi-button" data-verdict="approve">Approve</button></footer>`;
+    document.body.append(dialog);
+    const el=s=>dialog.querySelector(s),note=el("textarea"),status=el("[role=status]");
+    const changed=()=>dialog.close();
+    dialog.onclose=async()=>{
+      clearTimeout(poll);window.removeEventListener("hashchange",changed);dialog.remove();
+      while(busy&&root.isConnected)await new Promise(resolve=>setTimeout(resolve,40));
+      if(root.isConnected)refresh(null,null,true);
+    };
+    window.addEventListener("hashchange",changed);
+    el("[data-close]").onclick=changed;
+    dialog.showModal();
+    function buttons(){
+      const waiting=pending||!!thread?.pending;
+      el("[data-send]").disabled=waiting||!note.value.trim();
+      note.readOnly=pending;
+      for(const button of dialog.querySelectorAll("[data-verdict]"))
+        button.disabled=waiting||!key||!!note.value.trim()||thread?.messages.at(-1)?.by!=="PO";
+    }
+    function render(){
+      const log=el("[role=log]");
+      const html=thread.messages.map(m=>`<article class="${m.by==="You"?"mine":"theirs"}"><small>${esc(m.by)} · ${esc(londonTime(m.at))}</small><div>${esc(m.text)}</div></article>`).join("");
+      if(html!==previous){
+        log.innerHTML=html;previous=html;
+        requestAnimationFrame(()=>{
+          if(dialog.open&&log.lastElementChild)log.lastElementChild.scrollIntoView({block:"nearest"});
+        });
+      }
+      status.textContent=thread.status||"";
+      if(thread.verdict||history){
+        el("form").hidden=el("footer").hidden=true;
+        status.textContent=thread.verdict==="approve"?"Approved for planning":thread.verdict==="reject"?"Rejected · Alternative requested":"Previous discussion";
+      }else if(thread.pending)poll=setTimeout(read,2200);
+      buttons();
+    }
+    async function read(){
+      try{
+        const result=await piRequest(endpoint);
+        if(!dialog.open)return;
+        const b=result.briefs.find(b=>b.id===brief.id);
+        thread=b?.decision_chats?.[key];
+        if(!thread){status.textContent="Decision unavailable. Reopen the sprint.";return}
+        render();
+      }catch(e){if(dialog.open){status.textContent="Reconnecting…";poll=setTimeout(read,5000)}}
+    }
+    async function send(action,extra){
+      if(pending)return;
+      pending=true;buttons();
+      status.textContent=action==="decision_chat"?"Connecting to PO…":"Sending decision…";
+      try{
+        const result=await piRequest(endpoint,{team:team.id,action,board:board.id,version:board.version,
+          session_version:brief.planning?.revision||0,source,count:thread?.messages.length||0,thread:key,...extra});
+        if(!dialog.open)return;
+        if(action==="decision_verdict"){
+          dialog.close();
+          return;
+        }
+        thread=result.chat;key=result.thread;note.value="";render();
+      }catch(e){status.textContent=e.message}
+      finally{pending=false;buttons()}
+    }
+    note.oninput=buttons;
+    note.onkeydown=e=>{
+      if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();el("[data-send]").click()}
+    };
+    el("form").onsubmit=e=>{
+      e.preventDefault();
+      if(note.value.trim()&&!thread?.pending)send("decision_chat",{note:note.value.trim()});
+    };
+    for(const button of dialog.querySelectorAll("[data-verdict]")){
+      button.onclick=()=>send("decision_verdict",{verdict:button.dataset.verdict});
+    }
+    if(history){render();return}
+    send("decision_chat",{open:true,note:"What are you asking me to decide, why does it matter, and what are the trade-offs? Please give a short example and your recommendation."});
+  }
+
   const decisionSets=new Map();
   function decisionCards(b,board,items,primary){
     decisionSets.set(b.id,items);
     const row=(d,i)=>{
       const options=[["approve","Approve","Accept for planning"],["recommend","Recommend","Ask the PO to recommend an option"],["reject","Reject","Request an alternative"],["discuss","Discuss","Ask about trade-offs"]];
-      const detail=d.recommendation||d.note;
+      const title=decisionHeading(d.title);
+      const active=Object.values(b.decision_chats||{}).find(t=>!t.verdict&&JSON.stringify(t.source)===JSON.stringify(d.source));
+      if(active)options[3][1]=active.pending?"Waiting for PO":active.messages.at(-1)?.by==="PO"?"View reply":"Discuss";
       return `<div class="answer-row">
-        <details><summary><span>${i+1}</span>${esc(d.title)}</summary>
-          ${detail?`<p>${d.recommendation?"PO · ":""}${esc(detail)}</p>`:""}
-          ${d.recommendation&&d.note?`<p>${esc(d.note)}</p>`:""}
+        <details><summary><span>${i+1}</span>${esc(title)}</summary>
+          ${d.recommendation?`<p>PO · ${esc(d.recommendation)}</p>`:""}${d.note&&d.note!==d.title?`<p>${esc(d.note)}</p>`:""}
           ${d.keep?`<form data-sp>${field("board",board.id)}${field("story",d.keep)}${btn("Keep in sprint","keep_story")}</form>`:""}
           ${d.pi&&!board.follow_up?.busy&&!board.definition_request?`<form data-sp>${field("board",board.id)}${btn("Approve PI mapping exception","pi_exception",true)}</form>`:""}
         </details>
-        ${d.recommendation?`<div class="rec-preview">PO · ${short(d.recommendation,96)}</div>`:""}
+        ${d.recommendation?`<div class="rec-preview">PO · ${esc(d.recommendation)}</div>`:""}
         <div role="group" aria-label="Response to decision ${i+1}" class="answer-options">
         ${options.map(([key,label,help])=>`<button type="button" data-answer="${key}" data-index="${i}" title="${help}" aria-pressed="false">${label}</button>`).join("")}
         </div>
@@ -710,7 +810,7 @@ function sprintWorkspace(team,requested){
     const rows=items.map(row);
     const main=primary||items.length;
     return `<div class="answer-choices" data-choices="${esc(b.id)}">
-      <div class="answer-tools"><span role="status" data-count>${primary?primary+" PO recommendations":"Choose replies to draft a message"}</span><button type="button" data-review hidden>Review draft ↓</button></div>
+      <div class="answer-tools"><span role="status" data-count>${primary?primary+(primary===1?" PO recommendation":" PO recommendations"):"Choose replies to draft a message"}</span><button type="button" data-review hidden>Review draft ↓</button></div>
       ${main>2?`<button type="button" class="next-answer" data-next-answer>Next unanswered ↓</button>`:""}
       <div class="answer-list">${rows.slice(0,main).join("")}</div>
       ${main<rows.length?`<details class="extra-choices"><summary>Other decisions & permissions · ${rows.length-main}</summary>${rows.slice(main).join("")}</details>`:""}
@@ -821,7 +921,7 @@ function sprintWorkspace(team,requested){
     const decisions=[];
     if(b.planning?.state==="decision"){
       for(const item of b.planning.decisions||[]){
-        if(!decisions.some(x=>x.title===item.decision))decisions.push({title:readable(item.decision),note:item.new_evidence?readable([item.new_evidence,item.blocked_outcome].filter(Boolean).join(" · ")):"",recommendation:readable(item.recommendation)});
+        if(!decisions.some(x=>x.title===item.decision))decisions.push({source:item,title:readable(item.decision),note:item.new_evidence?readable([item.new_evidence,item.blocked_outcome].filter(Boolean).join(" · ")):"",recommendation:readable(item.recommendation)});
       }
     }
     const piChoice=board?.pi_undone&&!board.readiness.exception&&readiness.checks.some(c=>c.status==="undone");
@@ -830,7 +930,7 @@ function sprintWorkspace(team,requested){
       if(d.capacity&&primary)continue;
       if(!decisions.some(x=>x.title===d.title))decisions.push(d);
     }
-    if(piChoice)decisions.push({title:"Continue without PI mapping?",pi:true,note:"Only for this sprint. Refinement, strategy links and measurable goals still require evidence. Messaging the PO does not grant the exception."});
+    if(piChoice)decisions.push({source:{pi:true},title:"Continue without PI mapping?",pi:true,note:"Only for this sprint. Refinement, strategy links and measurable goals still require evidence. Messaging the PO does not grant the exception."});
     const totalDecisions=planning?0:decisions.length;
     const issues=b.blockers||[];
     const resolved=board?.resolved_holds||[];
@@ -884,6 +984,7 @@ function sprintWorkspace(team,requested){
       <section class="spbox founder-card">
         <div class="section-title"><h2>Your decisions</h2>${chip(String(totalDecisions),totalDecisions?"amber":"slate")}</div>
         ${planning?"":decisionRows}
+        ${Object.entries(b.decision_chats||{}).filter(([,t])=>t.verdict||!decisions.some(d=>JSON.stringify(d.source)===JSON.stringify(t.source))).map(([key,t])=>`<button type="button" class="next-answer" data-past-chat="${esc(key)}" data-brief="${esc(b.id)}">${t.verdict==="approve"?"Approved":t.verdict==="reject"?"Rejected":"Discussion"} · ${short(t.proposal||t.title,65)} ↗</button>`).join("")}
         ${Object.keys(board?.planning_answers||{}).length?`<details class="founder-more"><summary>Recorded decisions · ${Object.keys(board.planning_answers).length}</summary>${Object.values(board.planning_answers).map(r=>`<details><summary>${esc(readable(r.decision))}</summary><p>${esc(readable(r.instruction))}</p><p>${esc(readable(r.impact||"Awaiting PO confirmation"))}</p></details>`).join("")}</details>`:""}
         ${planning?'<p class="mut">The PO is working through open checks.</p>':!totalDecisions?'<p class="mut">No founder decisions flagged</p>':""}
         ${readiness.approvable&&board.kickoff_policy.conditional?`<p class="mut">Conditional start · ${board.holds?.length||0} holds remain. Review Team checks &amp; risks. Separate permissions still apply.</p>`:""}
@@ -1175,7 +1276,7 @@ function sprintWorkspace(team,requested){
       restoreChat(el.querySelector("[data-thread]"),brief);
     }
   }
-  async function refresh(body,id){
+  async function refresh(body,id,force=false){
     if(!root.isConnected||busy)return;
     clearTimeout(timer);
     busy=true;
@@ -1200,7 +1301,7 @@ function sprintWorkspace(team,requested){
       const focused=note&&document.activeElement===note;
       const position=sending?null:conversationPosition();
       const keepDraft=composer&&(!sending||note.value!==body.note);
-      if(!body&&data&&[...root.querySelectorAll("[data-feedback] textarea")].some(el=>el.value||el===document.activeElement)){
+      if(!body&&!force&&data&&[...root.querySelectorAll("[data-feedback] textarea")].some(el=>el.value||el===document.activeElement)){
         for(const thread of root.querySelectorAll("[data-thread]")){
           const brief=result.briefs.find(b=>b.id===thread.dataset.thread);
           if(brief){
@@ -1345,6 +1446,11 @@ function sprintWorkspace(team,requested){
       }
       return;
     }
+    const past=e.target.closest("[data-past-chat]");
+    if(past){
+      const b=data.briefs.find(x=>x.id===past.dataset.brief),t=b.decision_chats[past.dataset.pastChat];
+      discussDecision(b,data.boards.find(x=>x.id===b.board),{title:t.title,recommendation:t.proposal},t);return;
+    }
     const choice=e.target.closest("[data-answer],[data-review]");
     if(choice){
       const group=choice.closest("[data-choices]");
@@ -1361,6 +1467,15 @@ function sprintWorkspace(team,requested){
       const item=decisionSets.get(group.dataset.choices)[index];
       const chosen=form._choices??=new Map(),old=chosen.get(index);
       const pick=choice.dataset.answer;
+      if(pick==="discuss"){
+        const b=data.briefs.find(x=>x.id===group.dataset.choices);
+        if(old){
+          note.value=changeDecisionDraft(note.value,old.line,"",chosen.size===1);
+          chosen.delete(index);
+          note.dispatchEvent(new Event("input",{bubbles:true}));
+        }
+        discussDecision(b,data.boards.find(x=>x.id===b.board),item);return;
+      }
       const line=old?.choice===pick?"":decisionText(item,pick,index);
       const updated=changeDecisionDraft(note.value,old?.line,line,!line&&chosen.size===1);
       if(updated.length>note.maxLength){

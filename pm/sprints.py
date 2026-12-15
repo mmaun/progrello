@@ -566,7 +566,7 @@ def manager(handler, data, runs, body):
         founder_message(state,brief,note)
         pi.save_json(data,FILE,state)
         handler.server.next_tick=0
-    elif action=='send_decisions':
+    elif action in ('send_decisions','decision_chat','decision_verdict'):
         board=find(state['boards'],body['board'])
         require(board['team']==key and board['phase']=='review' and board['version']==body.get('version'),
                 'The sprint changed. Refresh before sending your decisions.')
@@ -574,14 +574,28 @@ def manager(handler, data, runs, body):
         require(brief.get('board')==board['id'] and not sessions.running(brief) and
                 not board.get('definition_request') and board.get('pursuit',{}).get('stage')!='collecting',
                 'Wait for the current review before sending decisions.')
-        note=pi.text(body['note'],3000)
+        import decision_chat
+        require(brief['team']==key,'Wrong team.')
+        if action=='decision_chat':
+            dispatch=getattr(handler.server,'dispatcher',None)
+            require(dispatch and handler.server.scheduler_enabled and
+                    dispatch.service.get('agents',{}).get(key,{}).get('po_terminal'),
+                    'Connect this team’s PO in Agent connections first.')
+            thread=decision_chat.send(brief,board,body)
+            pi.save_json(data,FILE,state)
+            handler.server.next_tick=0
+            return dict(thread=thread,chat=brief['decision_chats'][thread])
+        if action=='decision_verdict':
+            note,choices=decision_chat.verdict(brief,board,body)
+        else:
+            note,choices=pi.text(body['note'],3000),body.get('choices',[])
         # Preserve the board, approvals policy and exact user-edited text throughout the review.
         previous=brief.get('planning',{}).get('decisions',[])
         saved=brief.pop('saved_update',False)
         sessions.change(handler,state,team,runs,dict(action='start_planning',
             session_version=body.get('session_version')),brief)
         if saved:brief['saved_update']=True
-        register.record(board,note,body.get('choices',[]))
+        register.record(board,note,choices)
         founder_message(state,brief,note)
         brief['planning'].update(review_note=note,prior_decisions=previous)
         pi.save_json(data,FILE,state)

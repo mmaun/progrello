@@ -128,3 +128,9 @@ In Backlog, open **Resolve blockers**, select affected features and optionally s
 The PO proposes clarifications and may consult enrolled owners from the selected features in dependency order. Each reviewer receives the preceding replies. Expand **Team confirmations** to read the latest exchange. Assigned engineers reassess estimates and dependencies, and the PO checks their replies. Follow-up rounds require a concrete revised proposal and stop after three engineering rounds. These requests use your agent allowance. A missing confirmation keeps a story blocked. Expand **Blockers** for the issue, engineering owner and next action. Founder questions appear separately. When needed, include your answer as context on the next pass.
 
 The review saves planning notes and confirmed estimates. It does not approve changes to scope, perform implementation, start a sprint or grant operational permissions.
+
+### Discuss a sprint decision
+
+In **Your decisions**, select **Discuss** to send a single explanation request to that team’s connected PO. Reopen the thread to read the saved response. Type a follow-up and press Enter to send. Shift+Enter adds a line. Closing the conversation leaves the choice open.
+
+**Approve** accepts the displayed proposal for planning. **Reject** asks for an alternative. Either sends the decision immediately and starts a PO readiness review. Neither starts delivery, grants operational permissions or approves a release. Keep unrelated changes in the separate draft composer.

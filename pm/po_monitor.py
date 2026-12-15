@@ -15,6 +15,7 @@ import pi_planning as pi
 import sprints
 import delivery_runtime as delivery
 import execution
+import decision_chat
 import po_channel
 import handoffs
 import authority
@@ -89,6 +90,7 @@ def pending(team, runs, state, since):
 
 
 def session_jobs(team,runs,state,since,inflight=None):
+    yield from decision_chat.jobs(team['id'],state)
     yield from execution.jobs(team['id'],state,datetime.now(execution.LONDON).date().isoformat())
     waiting=set()
     for brief in state.get('briefs',[]):
@@ -566,7 +568,9 @@ class Dispatcher:
                         n:m['daily_limit'] for n,m in settings.get('members',{}).items() if 'daily_limit' in m})
                     if not self.active:
                         survey_board=next((b for b in state['boards'] if session_brief and b['team']==team['id'] and b['id']==session_brief.get('board')),None)
-                        if event['kind'] in execution.KINDS:
+                        if event['kind']=='decision_chat':
+                            payload=decision_chat.payload(state,team['id'],event)
+                        elif event['kind'] in execution.KINDS:
                             if event['kind'] in execution.autonomy.KINDS:
                                 board_for_job=execution.locate(state,team['id'],event)[0]
                                 if not execution.locate(state,team['id'],event)[1].get('request') and any('reply' not in m and not m.get('decision_for') for m in board_for_job['execution'].get('messages',{}).values()):continue
@@ -734,6 +738,9 @@ class Dispatcher:
                                 self.records[eid]=dict(offline=not policy_hold,authority=policy_hold,problem=problem,next=time.time()+20)
                                 if event['kind'] in execution.KINDS and execution.issue(state,team['id'],event,problem):
                                     pi.save_json(data,sprints.FILE,state)
+                                if event['kind']=='decision_chat' and record.get('problem')!=problem:
+                                    decision_chat.locate(state,team['id'],event)['status']=problem+' · Will retry'
+                                    pi.save_json(data,sprints.FILE,state)
                                 if record.get('problem')!=problem:pi.save_json(PRIVATE,'delivery.json',self.records)
                                 continue
                             if event['kind']=='delivery':
@@ -745,6 +752,9 @@ class Dispatcher:
                                 payload=dict(operation='terminal',member=assigned,team=team['id'],kind=event['kind'],
                                     board=event['id'],round_id=eid if event['kind'] in ('local_work','po_route','route_notice') else eid+':'+str(record.get('attempts',0)),bound_id=info['reference'],
                                     response_protocol=protocol,payload=payload)
+                        if event['kind']=='decision_chat':
+                            decision_chat.locate(state,team['id'],event)['status']='Waiting for PO reply'
+                            pi.save_json(data,sprints.FILE,state)
                         if session_brief:
                             sessions.log(session_brief,event)
                             pi.save_json(data,sprints.FILE,state)
@@ -784,7 +794,10 @@ class Dispatcher:
                     if session_brief and event['kind'] in ('route','definitions','consolidate','staffing'):
                         value=answer.get('po_capacity_hours')
                         if type(value)==int and 0<=value<=744:session_brief['planning']['po_hours']=value
-                    if event['kind'] in execution.KINDS:
+                    if event['kind']=='decision_chat':
+                        decision_chat.receive(decision_chat.locate(state,team['id'],event),answer)
+                        pi.save_json(data,sprints.FILE,state)
+                    elif event['kind'] in execution.KINDS:
                         execution.accept(state,team['id'],event,answer,runs)
                         if event['kind'] in ('sprint_chat','recap') and record.get('decision_binding'):
                             execution.decision_sync.apply_reply(execution.locate(state,team['id'],event)[0],record,answer)
@@ -877,6 +890,13 @@ class Dispatcher:
                                 cycle.update(phase='waiting',summary='PO review unavailable')
                                 board['execution']['reviews'][cycle['request']].update(status='review',
                                     reason='PO review failed. Check the connection before retrying.')
+                        pi.save_json(data,sprints.FILE,state)
+                    if event['kind']=='decision_chat':
+                        thread=decision_chat.locate(state,team['id'],event)
+                        thread['status']='Retry scheduled'
+                        if attempts>len(RETRIES):
+                            thread.pop('pending')
+                            thread['status']='No confirmed reply. Send a follow-up to try again.'
                         pi.save_json(data,sprints.FILE,state)
                     delay = RETRIES[min(attempts,len(RETRIES))-1]
                     trace = [(Path(f.filename).name,f.name,f.lineno) for f in traceback.extract_tb(exc.__traceback__)]

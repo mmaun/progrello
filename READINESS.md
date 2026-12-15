@@ -8,6 +8,14 @@ A lower net capacity is applied to a draft only when the owner's explicit net va
 
 Choose **Stop follow-up** to stop waiting. During an active review use **End session**. A changed plan, approval, sprint expiry or missing PO route stops the watch. After three automatic reviews use **Resolve readiness blockers** to start a new cycle. For unconfigured sources or a purely verbal update, supply the new evidence to the PO directly. The monitor does not run tests, inspect clusters or grant access.
 
+## Decisions during readiness review
+
+When an engineer can answer a pending question, a separate founder decision can stay open. If the PO names an environment owner without asking them a question, the resolver requests a read-only report once per review cycle. **Open actions** shows outstanding checks. **Follow up now** asks the recorded owner or the PO for a current answer.
+
+The resolver records a planning confirmation as resolved when it can match a saved approval to the condition and the PO explicitly reports it applied. It retains the original condition and evidence under **Resolved**. Unmatched decisions and operational permissions stay open.
+
+For a quarter without published objectives, choose **Mark PI planning undone**. A separate **Approve PI mapping exception** applies to that sprint scope only. Each exception is excluded from the score only after its remaining checks are satisfied. Changing the plan can invalidate the exception. Approval and delivery are separate actions.
+
 ## Local operator setup
 
 The following JSON is illustrative. Keep real configuration, board data and credentials out of Git. Only use trusted local configuration files. GitHub access uses the locally authenticated GitHub CLI and read-only requests. Use a dedicated account with access limited to relevant repositories. No bot can specify a command, repository or file path through its answer.

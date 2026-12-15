@@ -837,6 +837,9 @@ class Dispatcher:
                         alignment.save(portfolio,board,answer,self.definition_signature)
                         resolution.accept_terms(board,answer)
                         resolution.resolve_holds(board,answer)
+                        # Match the current reply before capturing the readiness context.
+                        sprints.register.record_impacts(board,answer)
+                        sprints.register.reconcile_planning_holds(board)
                         self.readiness_context['holds']=board.get('holds',[])
                         board['review_inputs']=resolution.fingerprint(portfolio,board,self.readiness_context)
                         sprints.readiness.save(board,self.readiness_context,answer,story_policy=True)

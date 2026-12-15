@@ -152,6 +152,28 @@ class AutomaticReview(unittest.TestCase):
     def review(self,now):
         return blockers.revisit(self.dispatch,self.state,self.team,{},self.dir,self.dir,self.runs,now,'2099-01-02')
 
+    def test_independent_owner_check_during_decision(self):
+        question=dict(decision='Which pricing option?',recommendation='Annual')
+        self.q.pop('watch')
+        self.q.update(state='decision',decisions=[question],concerns=[dict(check='setup',owners=['PO','A'],label='Access')])
+        self.board.update(pursuit=dict(stage='waiting',round=1,replies={'A':dict(basis='Prior')}),
+            readiness_review=dict(checks=dict(setup=dict(follow_up=dict(owner='A')))))
+        blockers.arm(self.brief,self.board,0)
+        self.assertIn('watch',self.q)
+        self.review(10)
+        self.assertIn('watch',self.q)
+        blockers.clarify(self.brief,self.board,self.dispatch.service['agents']['t'],'setup')
+        self.assertEqual(self.board['pursuit']['owners'],['A'])
+        self.assertIn('read-only',self.board['pursuit']['questions']['A']['setup'])
+        self.assertEqual(self.q['pending_founder'],[question])
+        self.assertNotIn('watch',self.q)
+
+    def test_decisions_alone_never_trigger_team_polling(self):
+        self.q.pop('watch')
+        self.q.update(state='decision',concerns=[dict(check='goals')])
+        blockers.arm(self.brief,self.board,0)
+        self.assertNotIn('watch',self.q)
+
     def test_watch(self):
         from concurrent.futures import Future
         with patch.object(self.dispatch.pool,'submit') as submit:

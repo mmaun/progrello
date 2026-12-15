@@ -27,13 +27,17 @@ def keep(board,title,proposal='',hold=None):
 
 def guide(payload,board):
     answers=board.get('planning_answers')
+    payload['pi_mapping_exception']=bool(board.get('pi_exception') and board['pi_exception']['scope']==alignment.digest([board['id'],board['team'],board['start'],board['end'],board['plan'],board['stories']]))
+    if payload['pi_mapping_exception']:
+        payload['task']+=' PI mapping alone is waived for this scope. Independently verify refinement, strategy links, measurable goals and all other checks. Never invent PI objectives.'
     if not answers:return
     payload['approved_planning']=[{k:v for k,v in row.items() if k in ('id','decision','instruction')} for row in answers.values()]
-    payload['pi_mapping_exception']=bool(board.get('pi_exception') and board['pi_exception']['scope']==alignment.digest([board['id'],board['team'],board['start'],board['end'],board['plan'],board['stories']]))
     payload['task']+=("""
 approved_planning is binding for this sprint. Apply these choices now in the revised goal,
 acceptance, estimates review and readiness evidence. Supersede older conflicting assumptions.
-Return decision_actions as a list of {id,impact} for EACH approved id. Give one short concrete
+Return decision_actions as a list of {id,impact} for EACH approved id. Begin impact with
+'Applied: ' only for an actually applied planning choice. For a wording change, specify the
+subject and exact accepted text in quotes. Give one short concrete
 change or remaining dependency. Do not ask again about settled scope, team-owned evidence,
 improved capacity that fits the plan, or future operational gates. Preserve these gates in risks.
 For EVERY founder_decisions item supply new_evidence (specific new fact) and blocked_outcome
@@ -47,7 +51,7 @@ Do not repeat answered team questions or ask estimate-only sessions to perform l
 No execution authority. Keep decision_reply under 300 characters. Report applied outcomes and team-owned blockers. Exclude later execution gates from founder asks.
 Do not claim external work happened or mark a check passed without evidence.""")
 
-def review(board,q,answer):
+def record_impacts(board,answer):
     saved=board.get('planning_answers',{})
     if not saved:return
     actions=answer.get('decision_actions')
@@ -56,6 +60,11 @@ def review(board,q,answer):
         row=saved.get(a['id'])
         if row and isinstance(a.get('impact'),str) and a['impact'].strip():
             row.update(impact=a['impact'].strip()[:300],reviewed=pi.now())
+
+def review(board,q,answer):
+    saved=board.get('planning_answers',{})
+    if not saved:return
+    record_impacts(board,answer)
     remaining=[]
     q['clarify']=[]
     for item in q['decisions']:
@@ -68,6 +77,37 @@ def review(board,q,answer):
             q['clarify'].append(item)
         else:remaining.append(item)
     q['decisions']=remaining
+
+def reconcile_planning_holds(board):
+    """Close only a recorded planning choice, never infer operating permission."""
+    if board.get('phase')!='review' or board.get('approvals'):return
+    answers=list(board.get('planning_answers',{}).values())
+    for hold in list(board.get('holds',[])):
+        if not re.search(r'\bfounder\b',hold,re.I):continue
+        if re.search(r'grant|approv|permission|access|release|deploy|push|publish|merge|production|security|credentials?|rehearsal|sign.off|authori[sz]|execut|bypass|waiv',hold,re.I):continue
+        # Older PO-authored wording choices lacked a hold ID. Require a single,
+        # quoted replacement and a PO acknowledgement of the same change.
+        wording=re.fullmatch(r"([^.'\"\n]{1,100}) wording ['\"]([^'\"\n]+)['\"] (?:versus|vs|to) (?:agreed )?['\"]([^'\"\n]+)['\"] needs founder confirmation\. Owner: PO\.?",hold,re.I)
+        matches=[]
+        for row in answers:
+            impact=row.get('impact','')
+            if not row.get('reviewed') or not re.match(r'^Applied:\s',impact,re.I):continue
+            if row.get('hold')==hold:
+                matches.append(row)
+            elif wording:
+                subject,old,new=wording.groups()
+                if (len(norm(new))>=5 and norm(old)!=norm(new) and
+                    norm(subject) in norm(impact.partition(';')[0]) and
+                    re.search(r"\breads? ['\"]"+re.escape(new)+r"['\"]",impact.partition(';')[0],re.I) and
+                    re.match(r'^(?:confirm (?:the )?change to|use|replace .+? with) '+re.escape(new)+r'(?=[,. ]|$)',row['instruction'],re.I)):
+                    matches.append(row)
+        if len(matches)!=1:continue
+        row=matches[0]
+        board['holds'].remove(hold)
+        board.setdefault('resolved_holds',[]).append(dict(issue=hold,owner='Founder',
+            decision_id=row['id'],evidence=row['impact'],at=pi.now()))
+
+
 
 def pending_holds(board):
     answered={v.get('hold') for v in board.get('planning_answers',{}).values()}

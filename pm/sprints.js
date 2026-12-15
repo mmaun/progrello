@@ -508,7 +508,7 @@ function sprintWorkspace(team,requested){
         </div>
         <ul>${checks.map(c=>`<li class="${esc(c.status)}"><span>${esc(c.label)}</span><b>${c.status==="pass"?"Passed":c.status==="fail"?"Failed":c.status==="exception"?"Exception":c.status==="undone"?"Undone":"Pending"}</b></li>`).join("")}</ul>
       </div>
-      ${follow&&!approvable&&!expired?`<div class="follow-line">${esc(follow.status)}${follow.due?" · "+esc(new Date(follow.due).toLocaleString("en-GB",{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/London"})):""}</div>`:""}
+      ${follow&&!approvable&&!expired?`<div class="follow-line">${display(follow.status)}${follow.due?" · "+esc(new Date(follow.due).toLocaleString("en-GB",{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/London"})):""}</div>`:""}
       ${board?.kickoff_policy?`<small>${passed} / ${checks.length-waived} passed · ${board.kickoff_policy.minimum}% minimum</small>`:""}
       ${storyReview(checks)}
       ${resolverReport(board)}
@@ -696,7 +696,7 @@ function sprintWorkspace(team,requested){
       disabled||q.state==="ready"&&!b.saved_update?"":board?.plan&&!b.saved_update?btn("Resolve readiness blockers","resolve_blockers")+(board.readiness?btn("Verify engineering","verify_engineering",true):"")+btn("Kick off sprint planning","start_planning",true):btn("Kick off sprint planning","start_planning");
     const note=active?q.message:paused||q.state==="ended"?q.message:
       disabled?"Review sprint dates and approvals":q.state==="ready"&&!b.saved_update?"Awaiting your approval":
-      q.state==="blocked"&&!b.saved_update?q.message:"Uses Claude for planning only. You control delivery.";
+      (q.state==="blocked"||q.watch)&&!b.saved_update?q.message:"Uses Claude for planning only. You control delivery.";
     return `<section class="spbox session-bar ${active?"is-live":""}" data-session="${esc(b.id)}">
       <div><b>${esc(title)}</b>${q.turns?`<small> · ${q.turns} requests</small>`:""}
       <div class="mut sm" role="status">${display(note)}</div></div>

@@ -281,7 +281,7 @@ def decision(state,board,body):
     sprints.founder_message(state,brief,note)
     board['approvals']={}
     sprints.history(board,'Founder',note)
-    if not any(n not in board.get('check_results',{}) for n in board.get('check_owners',[])):
+    if body['action']=='keep_story' and not any(n not in board.get('check_results',{}) for n in board.get('check_owners',[])):
         board['definition_request']=pi.now()
 
 

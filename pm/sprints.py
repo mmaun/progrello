@@ -397,7 +397,20 @@ def founder_review(state, key, body, portfolio=None, runs=(), calendar=None):
         return
     if action in ('keep_story','pi_undone'):
         import resolution
+        if action=='pi_undone':
+            require(not board.get('approvals') and not board.get('definition_request')
+                    and board.get('pursuit',{}).get('stage')!='collecting'
+                    and not sessions.running(sessions.linked(state,key,board['id']) or {}),
+                    'Finish the current review first.')
+            ctx=readiness.context(board,runs,calendar or {})
+            require(not ctx['objectives'],'Published PI objectives are available.')
+            # A PI declaration changes no team evidence. Only carry a matching
+            # review across that one flag. The PI criteria are evaluated anew.
+            review=board.get('readiness_review',{})
+            prior=review.get('signature')==alignment.digest(ctx)
         resolution.decision(state,board,body)
+        if action=='pi_undone' and prior:
+            review['signature']=alignment.digest(readiness.context(board,runs,calendar or {}))
         return
     if action=='revise':
         brief = find(state['briefs'],board['brief_id'])
@@ -612,6 +625,17 @@ def manager(handler, data, runs, body):
         pi.save_json(data,FILE,state)
     elif action in ('approve','kickoff','revise','definitions','keep_story','pi_undone','retry_checks','pi_exception'):
         founder_review(state,key,body,portfolio,runs,calendar)
+        if action in ('pi_undone','pi_exception'):
+            import blockers,time
+            board=find(state['boards'],body['board'])
+            brief=sessions.linked(state,key,board['id'])
+            q=(brief or {}).get('planning',{})
+            if q.get('resolve') and q.get('state') in ('decision','blocked'):
+                ctx=readiness.context(board,runs,calendar)
+                checks=readiness.inspect(board,alignment.inspect(portfolio,board),ctx)['checks']
+                blockers.followups(q,board,checks,time.time())
+                blockers.arm(brief,board,time.time())
+                if q.get('watch'):q['watch']['version']=board['version']
         pi.save_json(data,FILE,state)
         if action=='kickoff':
             extra['selected'] = body['board']

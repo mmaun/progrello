@@ -148,3 +148,55 @@ class Autonomous(unittest.TestCase):
             finally:
                 source.chmod(0o700)
                 dest.chmod(0o700)
+
+    def submit_local(self):
+        self.answer(story='A',outcome='review',work_files=['module.py'],tests='3 passed',
+                    evidence='Covered cases',workspace='/isolated/work')
+
+    def test_revision_cycle(self):
+        self.plan()
+        self.submit_local()
+        self.answer(verdict='revise',gap='Missing edge case')
+        self.assertTrue(a.sync(self.b,self.d))
+        job=a.payload(self.b,self.current(),self.d)
+        self.assertEqual(job['revisions']['A']['attempt'],1)
+        for change in [dict(owner='other'),dict(instruction='push to origin'),dict(mode='inspect'),dict(gap='')]:
+            with self.assertRaises(ValueError):
+                self.answer(assignments=[dict(dict(self.item,gap='Edge'),**change)])
+        self.answer(assignments=[dict(self.item,gap='Edge')])
+        work=a.payload(self.b,self.current(),self.d)
+        self.assertFalse(work['release'])
+        self.assertEqual(work['previous_work']['files'],['module.py'])
+        self.submit_local()
+        with self.assertRaises(ValueError):self.answer(verdict='accepted')
+        self.answer(verdict='accepted',acceptance_evidence='All cases covered')
+        self.assertEqual(self.b['stories'][0]['status'],'In review')
+        self.assertFalse(a.sync(self.b,self.d))
+        self.b['execution']['autonomy'].update(refresh=True,manual_review=True)
+        a.sync(self.b,self.d)
+        self.assertFalse(a.payload(self.b,self.current(),self.d)['candidates'])
+
+    def test_revision_limit_and_legacy_review(self):
+        self.plan()
+        self.submit_local()
+        self.answer(verdict='review')
+        state=self.b['execution']['autonomy']
+        state.update(refresh=True,manual_review=True)
+        for i in (1,2):
+            self.assertTrue(a.sync(self.b,self.d))
+            self.assertEqual(a.payload(self.b,self.current(),self.d)['revisions']['A']['attempt'],i)
+            self.answer(assignments=[dict(self.item,gap='Still missing')])
+            self.submit_local()
+            self.answer(verdict='revise',gap='Still missing')
+        self.assertFalse(a.sync(self.b,self.d))
+        state.update(refresh=True,manual_review=True)
+        a.sync(self.b,self.d)
+        self.assertFalse(a.payload(self.b,self.current(),self.d)['candidates'])
+
+    def test_no_revisions_after_pause_or_decision(self):
+        self.plan()
+        self.submit_local()
+        self.answer(verdict='revise',gap='Question',decision='Which behaviour?')
+        self.assertFalse(a.sync(self.b,self.d))
+        a.toggle(self.b,False,self.d)
+        self.assertFalse(list(a.jobs(self.b,self.d)))

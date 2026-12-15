@@ -44,3 +44,9 @@ assert.doesNotMatch(ctx.founderContext({...sample,can_assess:true,text:"Fix need
 const resolved=ctx.sprintFeed({execution:{inbound:{q:{text:"Sample issue",at}},decision_register:{q:{ref:"D-1",state:"approved",events:[{state:"approved",origin:"Founder",recorded:at,option:"Option A"}]}}}},null);
 assert.equal(resolved.filter(r=>r.kind==="Resolved").length,1);
 assert.match(resolved.at(-1).text,/Approved directly with PO · Option A/);
+for(const [fields,label] of [[{accepted:"Checked offline"},"Accepted locally"],[{gap:"Add test"},"Changes requested"],[{revision:true},"Correction"]]){
+  const r={at,owner:"Dev",summary:"Report",...fields};
+  const feed=ctx.sprintFeed({stories,execution:{autonomy:{cycles:{x:{results:{A:r}}}}}},null);
+  assert.equal(feed[0].kind,label);
+  if(r.gap||r.accepted)assert(feed[0].extra.includes(r.gap||r.accepted));
+}

@@ -146,3 +146,11 @@ python3 -I /path/to/progrello/pm/project_source.py TEAM_ID BOARD_ID src/example.
 Use the team and board identifiers from the sprint URL. The command copies selected regular source files from the local HEAD commit into a private, read-only directory under `~/.progrello-sources`. Uncommitted edits are excluded. The snapshot stays local until removed by the operator. File permissions protect against accidental edits. Processes running as the same account share its trust boundary.
 
 Set up the snapshot before starting local work. If execution is already waiting, request a PO recheck. An inspection reviewed as in progress can advance to implementation once on a manual recheck that day. The PO must verify prerequisites again. Only the isolated work folder is available for implementation, and the original checkout stays untouched. Review the returned files and test evidence before authorising any publication.
+
+## Review and corrections
+
+With local work enabled, the PO can return specific acceptance gaps to the original owner. The previous files are reference material. Each new assignment gets an isolated work folder, fresh prerequisites, the same terminal checks and the normal authority policy. A change of scope, a blocked story or an expired work window prevents dispatch.
+
+For older drafts in review, use **Ask PO to recheck** once. The PO identifies the remaining gaps. Subsequent actionable corrections trigger another PO planning pass after the safe queue drains. A decision, a missing prerequisite or a stopped queue can leave execution waiting. Each story allows up to two correction submissions per London day and four per sprint. Review the outstanding issue with the PO at the limit.
+
+Local acceptance requires the engineer’s files, test report and evidence plus the PO’s acceptance evidence. It stays **In review** for final sign-off. The PO can plan newly eligible work within the approved dates. Pushes, merges and deployments always remain separate.

@@ -119,7 +119,7 @@ function sprintFeed(b,brief,standups=[]){
   }
   for(const [id,c] of Object.entries(x.autonomy?.cycles||{})){
     for(const [key,r] of Object.entries(c.results||{}))
-      add(id+key,r.at,r.owner,r.summary,"Work update",lines(r.evidence,r.tests,r.blocker,r.review));
+      add(id+key,r.at,r.owner,r.summary,r.accepted?"Accepted locally":r.gap?"Changes requested":r.revision?"Correction":"Work update",lines(r.gap,r.accepted,r.evidence,r.tests,r.blocker,r.review));
     if(c.summary)add(id,c.updated||c.at,"PO",c.summary,"Work plan",lines(c.next,c.decision));
   }
   for(const [i,r] of (b.activity||[]).entries()){
@@ -1053,7 +1053,7 @@ function sprintWorkspace(team,requested){
     if(!b.execution||b.phase!=="started")return "";
     const a=b.execution.autonomy,c=a?.cycles[a.current],active=a?.enabled;
     const title=id=>b.stories.find(s=>s.id===id)?.title||"Story";
-    const status={auto_plan:"PO reviewing scope",local_work:"Assigned to "+(c?.queue[0]?.owner||"engineer"),auto_review:"PO reviewing evidence",waiting:"Awaiting next update"};
+    const status={auto_plan:"PO reviewing scope",local_work:(c?.queue[0]?.revision?"Correction assigned to ":"Assigned to ")+(c?.queue[0]?.owner||"engineer"),auto_review:"PO reviewing evidence",waiting:"Awaiting next update"};
     const issues=Object.entries(c?.issues||{}).map(([name,msg])=>name+" · "+msg);
     const named=text=>display(b.stories.reduce((line,s)=>line.split(s.id).join(s.title),String(text)));
     const records=Object.values(a?.cycles||{}).flatMap(x=>Object.entries(x.results)).reverse();
@@ -1064,7 +1064,7 @@ function sprintWorkspace(team,requested){
       ${c?.summary?`<p>${named(c.summary.slice(0,230))}</p>`:""}
       ${c?.decision?`<p><strong>Your decision</strong> · ${named(c.decision)}</p>`:""}
       ${c?.next?`<p>Next · ${named(c.next)}</p>`:""}
-      ${records.length?`<details><summary>Work evidence · ${records.length}</summary>${records.map(([id,r])=>`<h4>${esc(title(id))} · ${member(r.owner)}</h4>${[r.at,r.summary,r.evidence,r.tests,r.blocker,r.review,r.workspace,...r.files].filter(Boolean).map(x=>`<p>${esc(x)}</p>`).join("")}`).join("")}</details>`:""}
+      ${records.length?`<details><summary>Work evidence · ${records.length}</summary>${records.map(([id,r])=>`<h4>${esc(title(id))} · ${member(r.owner)}</h4>${[r.at,r.summary,r.evidence,r.tests,r.blocker,r.review,r.gap,r.accepted,r.workspace,...r.files].filter(Boolean).map(x=>`<p>${esc(x)}</p>`).join("")}`).join("")}</details>`:""}
       <form data-sp>${field("board",b.id)}${active?btn("Pause new work","pause_autonomy",true):btn(a?"Resume":"Enable local work","enable_autonomy")}
       ${active&&c.phase==="waiting"?btn("Ask PO to recheck","recheck_autonomy",true):""}</form>
     </section>`;

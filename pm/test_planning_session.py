@@ -134,6 +134,47 @@ class Sessions(unittest.TestCase):
         self.tick()
         self.tick()
         self.assertIn('A',self.calls[-1]['remaining_checks']['missing'])
+    @patch('build.calendar_schedule',return_value=dict(events=[]))
+    def test_discuss_follow_up_and_decide(self, calendar):
+        self.handler.portfolio=lambda:self.port
+        decision=dict(decision='Delivery guarantee?',recommendation='Discard duplicates.')
+        self.brief['planning']=dict(state='decision',revision=2,decisions=[decision])
+        self.save()
+        def post(**updates):
+            body=dict(action='decision_chat',team='t',board='b',version=0,session_version=2,
+                      source=decision,note='Explain the risk',count=0)
+            return sp.manager(self.handler,self.dir,self.runs,dict(body,**updates))
+        for changes in [dict(version=1),dict(session_version=1),dict(source={'decision':'Changed'}),dict(team='other')]:
+            with self.assertRaises((ValueError,StopIteration)):post(**changes)
+        key=post(open=True)['thread']
+        self.assertEqual(post(open=True)['thread'],key)
+        self.assertFalse(list(monitor.decision_chat.jobs('other',sp.load(self.dir))))
+        with self.assertRaises(ValueError):post()
+        with self.assertRaises(ValueError):post(action='decision_verdict',thread=key,count=1,verdict='approve')
+        for n in (1,3):
+            self.tick()
+            self.assertEqual(len(self.calls[-1]['conversation']),n)
+            self.assertEqual(self.calls[-1]['decision'],decision)
+            self.future.set_result(dict(answer='The work happens once.',action='approve'))
+            self.tick()
+            self.read()
+            self.assertEqual(self.brief['planning']['decisions'],[decision])
+            self.assertNotIn('planning_answers',self.board)
+            self.assertEqual(self.brief['decision_chats'][key]['messages'][-1]['by'],'PO')
+            if n==1:post(count=2,note='What about a retry?')
+        with self.assertRaises(ValueError):post(action='decision_verdict',thread=key,count=2,verdict='approve')
+        for verdict in ('reject','approve'):
+            self.save()
+            post(action='decision_verdict',thread=key,count=4,verdict=verdict)
+            state=sp.load(self.dir)
+            board=state['boards'][0]
+            self.assertEqual(bool(board.get('planning_answers')),verdict=='approve')
+            self.assertEqual(board['approvals'],{})
+            self.assertEqual(state['briefs'][0]['planning']['state'],'running')
+            with self.assertRaises(ValueError):post(action='decision_verdict',thread=key,count=4,verdict=verdict)
+        self.tick()
+        self.assertIn('Discard duplicates',self.calls[-1]['founder_decision_review']['message'])
+
     def test_decision_review(self):
         self.handler.portfolio=lambda:self.port
         self.brief['planning']=dict(state='decision',revision=2,decisions=[dict(decision='Scope',recommendation='Trim')])

@@ -53,6 +53,19 @@ class Loop(unittest.TestCase):
             self.finish()
             self.assertFalse(self.start())
         self.assertTrue(self.start())
+    def test_missing_pi_declaration_does_not_strand_or_fabricate_review(self):
+        self.b.pop('pi_undone')
+        self.b['brief_id']='draft'
+        state=dict(boards=[self.b],briefs=[dict(team='sample',id='draft',board='sprint',brief='Review scope',created='2099-01-01')])
+        sr.save(self.b,sr.context(self.b,[],{}),dict(readiness=self.raw))
+        sprints.founder_review(state,'sample',dict(action='pi_undone',board='sprint',version=1))
+        self.assertNotIn('definition_request',self.b)
+        self.assertEqual(self.checks()['goals'],'undone')
+        self.assertEqual(self.checks()['done'],'pass')
+        self.assertFalse(self.b.get('pi_exception'))
+        self.b['plan']['success']='A different outcome'
+        self.assertEqual(self.checks()['done'],'pending')
+
     def test_pi_scope(self):
         self.assertEqual(self.checks()['goals'],'undone')
         def change(team):

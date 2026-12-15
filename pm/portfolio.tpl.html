@@ -83,6 +83,7 @@
 <script>
 const D=/*__DATA__*/null;
 const P=D.p, M=D.meta||{};
+P.teams=/*__TEAM_LIST__*/null ?? P.teams;
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const by=(arr,k)=>Object.fromEntries(arr.map(x=>[x[k],x]));
@@ -169,31 +170,7 @@ function setAppearance(light){
   document.documentElement.dataset.mode=light?"light":"dark";
   $("#appearance").innerHTML=strategyIcon(light?"moon":"sun")+(light?"Dark":"Light");
 }
-function showBrief(){
-  const dialog=$("#brief-dialog");
-  if(!dialog.firstElementChild){
-    dialog.innerHTML=`<form class="sp"><div class="section-title"><h2>Brief a product owner</h2><button type="button" class="back" data-dismiss>Close</button></div>
-      <label>Team<select name="team">${P.teams.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("")}</select></label>
-      <label>What should the team deliver?<textarea name="brief" rows="5" maxlength="3000" required placeholder="Describe the outcome and any constraints"></textarea></label>
-      <p class="mut" role="status"></p><button class="pi-button" type="submit">Send brief to PO</button></form>`;
-    const form=dialog.querySelector("form");
-    dialog.querySelector("[data-dismiss]").onclick=()=>dialog.close();
-    form.onsubmit=async event=>{
-      event.preventDefault();
-      const team=form.elements.team.value;
-      const submit=form.querySelector("[type=submit]");
-      submit.disabled=true;
-      try{
-        await piRequest("sprints",{team,brief:form.elements.brief.value,action:"submit_brief"});
-        form.reset();
-        dialog.close();
-        location.hash="#/sprints/"+encodeURIComponent(team);
-      }catch(error){form.querySelector("[role=status]").textContent=error.message}
-      finally{submit.disabled=false}
-    };
-  }
-  dialog.showModal();
-}
+function showBrief(){initiativeEditor()}
 async function showPOWork(){
   const box=$("#po-work");
   if(!box||!PI_LOCAL)return;
@@ -238,7 +215,7 @@ function overview(){
     <div class="briefing"><div class="eyebrow">${esc(P.portfolio.name)}</div><small class="as-of">${esc((M.last_success||P.generated||"").slice(0,10))}</small>
     <h1>${risk?`${risk} of ${active.length} active epics <em>at risk</em>`:`${active.length} active epics`}</h1>
     <p>${unknown?unknown+" with unknown health · ":""}${esc(P.flow.load.total)} open approved work packages</p>
-    <div class="row">${PI_LOCAL?'<button type="button" class="pi-button launch-brief">'+strategyIcon("spark")+'Brief a PO</button>':""}
+    <div class="row">${PI_LOCAL?'<button type="button" class="pi-button launch-brief">'+strategyIcon("spark")+'New initiative</button>':""}
     <a class="pi-button pi-secondary" href="#/risks">Review risks ↗</a></div></div>
     <div class="dial"><svg viewBox="0 0 200 200" fill="none" stroke-width="10" aria-hidden="true">${arcs}</svg><strong>${active.length}</strong><small>Active epics</small></div>
   </div>
@@ -673,7 +650,9 @@ function backlog(){
   const es=filt();
   const fl=`<div class="flt">${sel("vs","Value stream",P.value_streams.map(v=>[v.id,v.name]))}${sel("th","Theme",P.strategy.themes.map(t=>[t.id,t.title]))}${sel("ty","Epic type",[["business","Business"],["enabler","Enabler"]])}${sel("ap","Approval",[...new Set(P.epics.map(e=>e.approval_state))].map(x=>[x,x]))}${sel("dl","Lifecycle",[["open","Open"],["done","Completed"]])}${sel("hl","Health",[...new Set(P.epics.map(e=>e.health.value))].map(x=>[x,x]))}</div>`;
   const list=`<div class="backlog-hierarchy" aria-label="Epic, feature and story hierarchy">${es.map(backlogEpic).join("")||'<p class="mut">No epics match the selected filters.</p>'}</div>`;
-  return `<div class="section-title"><h1>Portfolio backlog</h1><a href="#/sprints" class="pi-button">Send planning brief</a></div>
+  if(PI_LOCAL)queueMicrotask(loadInitiatives);
+  return `<div class="section-title"><h1>Portfolio backlog</h1>${PI_LOCAL?'<button class="pi-button launch-brief">+ New initiative</button>':""}</div>
+    ${PI_LOCAL?'<section id="initiatives" aria-label="Team initiatives"></section><h2>Portfolio epics</h2>':""}
     ${fl}<p class="sm mut">${es.length} of ${P.epics.length} epics</p>${list}`;
 }
 
@@ -1003,20 +982,23 @@ function teamEpicLinks(ids){
 
 function teams(selectedId,section){
   const all=P.teams||[];
-  if(!all.length) return '<h1>Teams</h1><p class="sub">No programme teams available.</p>';
+  const create=PI_LOCAL?'<button class="pi-button" data-new-team>＋ New team</button>':"";
+  const trash=PI_LOCAL?'<button class="tm-link" data-deleted-teams>Deleted teams</button>':"";
+  if(!all.length) return '<h1>Teams</h1><p>No active teams.</p>'+create+trash;
   if(selectedId==="pi-planning") return teamSharedPlanning();
   const team=all.find(t=>t.id===selectedId)||all[0];
   const checkRun=teamRuns(team).findLast(r=>r.checkins?.some(c=>!c.report))||teamRuns(team).at(-1);
   const signals=teamSignals(team);
   const settings=section==="ceremonies";
   return `<div class="section-title team-dashboard-header"><h1>${esc(team.name)}</h1>
-    <div class="row">${PI_LOCAL?`<button type="button" class="pi-button pi-secondary" data-pi-refresh>Refresh</button>`:""}
-      ${routeLink("teams","pi-planning","PI Planning","pi-button pi-secondary")}</div></div>
+    <div class="row">${PI_LOCAL?`<button type="button" class="pi-button pi-secondary" data-pi-refresh>Refresh</button><button type="button" class="pi-button pi-secondary" data-manage-team="${esc(team.id)}">Edit team</button>`:""}
+      ${routeLink("teams","pi-planning","PI Planning","pi-button pi-secondary")}${create}</div></div>
     <div class="team-switch" role="group" aria-label="Choose a team">${all.map(t=>
-      `<a href="${routeHref("teams",t.id)}"${t===team?' aria-current="true"':""}>${esc(t.name)}</a>`).join("")}</div>
+      `<a href="${routeHref("teams",t.id)}"${t===team?' aria-current="true"':""}>${esc(t.name)}</a>`).join("")}${trash}</div>
+    ${team.designed||team.mission?'<div class="row td-summary"><span>'+esc(team.mission)+'</span>'+(PI_LOCAL&&team.designed?'<button class="pi-button pi-secondary" data-team-sessions="'+esc(team.id)+'">Claude sessions</button>':'')+'</div>':''}
     <div class="panel" data-po-health="${esc(team.id)}"></div>
     ${settings?`<p>${routeLink("teams",team.id,"← Team dashboard")}</p><div class="team-settings-page">${teamCeremonySettings(team)}</div>`:
-      `<div class="team-executive-grid">${teamHierarchy(team)}${teamPerformance(team,signals.latest)}${teamAttention(signals)}</div>
+      `<div class="team-executive-grid">${teamHierarchy(team)}${teamPerformance(team,signals.latest)}${teamAttention(signals,team)}</div>
       <div class="team-dashboard-tools row">
         <a href="#/sprints/${team.id}">Sprint board</a>
         <a href="${routeHref("teams",team.id)}/ceremonies">Sprint ceremony settings</a>
@@ -1247,15 +1229,15 @@ function teamExceptions(items,label,renderItem){
 function teamHierarchy(team){
   const coordinator=team.named.find(person=>person.role==="Product Owner");
   const people=team.named.filter(person=>person!==coordinator);
-  const title=person=>person.role||"Role unconfirmed";
+  const {member,name}=teamLabels(team);
   return `<section class="team-daily-card team-hierarchy">
     <div class="section-title"><h2>Team structure</h2>${team.roster?strategySources([team.roster]):""}</div>
     <div class="team-tree">
       <div class="team-tree-po">${strategyIcon("compass")}<div><strong>Product Owner</strong>
-        ${coordinator?.name==="PO"?"":`<small>${coordinator?esc(coordinator.name):"Unassigned in records"}</small>`}</div></div>
+        ${coordinator?.name==="PO"?"":`<small>${coordinator?member(coordinator.name):"Unassigned in records"}</small>`}</div></div>
       ${people.length?`<ul class="team-tree-branches" aria-label="Team roles coordinated by the Product Owner">${people.map(person=>`<li>
-        <details><summary>${strategyIcon("users")}<strong>${esc(title(person))}<small class="allocation-name" data-allocation-name="${esc(person.name)}"></small></strong></summary>
-          <div class="team-tree-member sm">${esc(person.name)}${person.last_seen?" · Last observed "+fmtd(person.last_seen):""}</div>
+        <details><summary>${strategyIcon("users")}<strong>${member(person.name)}<small class="allocation-name" data-allocation-name="${esc(person.name)}"></small></strong></summary>
+          <div class="team-tree-member sm">${person.role&&person.role!==name(person.name)?esc(person.role):"Team session"}${person.last_seen?" · Last observed "+fmtd(person.last_seen):""}</div>
         </details></li>`).join("")}</ul>`:'<p class="team-tree-empty sm mut">No named team roles recorded.</p>'}
     </div>
     <div data-team-allocation="${esc(team.id)}"></div>
@@ -1276,6 +1258,7 @@ function teamSprint(team){
 }
 
 function teamPerformance(team,latest){
+  const {display}=teamLabels(team);
   const sprint=teamSprint(team);
   const selected=teamRuns(team).find(r=>r.quarter===piQuarters()[1]&&r.published);
   const items=team.active_epics.map(id=>E[id]).filter(Boolean);
@@ -1285,13 +1268,13 @@ function teamPerformance(team,latest){
     <div class="section-title"><h2>${esc(label)}</h2>${sprint?`<span class="sm mut">${esc(sprint.range)}</span>`:""}</div>
     <div class="team-goal">
       <div class="sm mut">Sprint goal</div>
-      ${sprint?.goals.length===1?`<strong>${esc(sprint.goals[0])}</strong>`:
+      ${sprint?.goals.length===1?`<strong>${display(sprint.goals[0])}</strong>`:
         `<strong>${sprint?.goals.length?"Multiple goals recorded":"No goal recorded"}</strong>`}
-      ${sprint?.goals.length>1?`<details class="sm"><summary>View recorded goals</summary>${piList(sprint.goals)}</details>`:""}
+      ${sprint?.goals.length>1?`<details class="sm"><summary>View recorded goals</summary>${piList(sprint.goals,display)}</details>`:""}
       ${sprint?.goals.length?'<div class="sm mut">Goal progress · Unverified</div>':""}
     </div>
     ${selected?.draft?.objectives?.length?`<details class="team-signal-detail sm"><summary>PI objectives</summary>
-      ${piList(selected.draft.objectives.map(o=>o.outcome+" · "+o.commitment))}</details>`:""}
+      ${piList(selected.draft.objectives.map(o=>o.outcome+" · "+o.commitment),display)}</details>`:""}
     <div class="team-backlog-bars"><h3>Backlog progress</h3>
       ${items.slice(0,3).map(e=>{
         const {total,delivered,unit}=e.progress;
@@ -1304,16 +1287,17 @@ function teamPerformance(team,latest){
       }).join("")||'<p class="sm mut">No open epics linked.</p>'}
       ${items.length>3?`<details class="sm"><summary>More epics</summary>${teamEpicLinks(items.slice(3).map(e=>e.id))}</details>`:""}
     </div>
-    ${latest?`<details class="team-signal-detail sm"><summary>PO update · ${esc(reportDate)}</summary><p>${esc(latest.report.summary)}</p></details>`:
+    ${latest?`<details class="team-signal-detail sm"><summary>PO update · ${esc(reportDate)}</summary><p>${display(latest.report.summary)}</p></details>`:
       '<p class="sm mut team-report-empty">No PO update recorded</p>'}
   </section>`;
 }
 
-function teamAttention(signals){
+function teamAttention(signals,team){
+  const {display}=teamLabels(team);
   const {latest,blocked,late,risks}=signals;
   const report=latest?.report;
   const reportDate=report?fmtd((report.reported_at||latest.at).slice(0,10)):"";
-  const preview=value=>esc(value.length>100?value.slice(0,97)+"…":value);
+  const preview=value=>display(value.length>100?value.slice(0,97)+"…":value);
   return `<section class="team-daily-card team-attention">
     <div class="section-title"><h2>Needs attention</h2></div>
     <div class="team-attention-row">${chip(blocked.length+" backlog signals",blocked.length?"amber":"slate")}
@@ -1327,7 +1311,7 @@ function teamAttention(signals){
     ${report?`<div class="team-po-alert sm"><strong>PO report · ${esc(reportDate)}</strong>
       <div>Blockers · ${preview(report.blockers)}</div>${report.delays?`<div>Delays · ${preview(report.delays)}</div>`:""}
       ${report.blockers.length>100||report.delays?.length>100?`<details class="sm"><summary>Full PO notes</summary>
-        <p>${esc(report.blockers)}</p>${report.delays?`<p>${esc(report.delays)}</p>`:""}</details>`:""}</div>`:""}
+        <p>${display(report.blockers)}</p>${report.delays?`<p>${display(report.delays)}</p>`:""}</details>`:""}</div>`:""}
     ${teamExceptions(risks,"Documented risks",item=>`${routeLink("epic",item.epic,item.title)}<small class="mut">${esc(item.risk)}</small>`)}
   </section>`;
 }
@@ -1402,22 +1386,23 @@ function teamSharedPlanning(){
     }).join("")}</div>`;
 }
 
-function piList(values){
-  return values.length?`<ul>${values.map(value=>`<li>${esc(value)}</li>`).join("")}</ul>`:"";
+function piList(values,display=esc){
+  return values.length?`<ul>${values.map(value=>`<li>${display(value)}</li>`).join("")}</ul>`:"";
 }
 
 function piPeople(run){
+  const {display,member,name:labelFor}=teamLabels(run.team);
   return `<section class="panel pi-panel"><h2>Team breakout</h2><div data-po-health="${esc(run.team)}"></div>
-    ${run.brief?`<p class="mut">${esc(run.brief)}</p>`:'<p class="mut">The PO opens the breakout and assigns work to the team.</p>'}
+    ${run.brief?`<p class="mut">${display(run.brief)}</p>`:'<p class="mut">The PO opens the breakout and assigns work to the team.</p>'}
     <ul class="pi-people">${run.people.map(p=>{
       const state=p.connected?"Previously linked":p.invited?"Invite issued":"Awaiting connection";
-      return `<li><div class="row"><strong>${esc(p.name)}</strong>${chip(p.role,p.role==="Product Owner"?"teal":"slate")}</div>
+      return `<li><div class="row"><strong>${member(p.name)}</strong>${labelFor(p.name)===p.role?"":chip(p.role,p.role==="Product Owner"?"teal":"slate")}</div>
         <div class="sm mut">${state}${p.input?" · Input received":""}${p.vote?` · Confidence ${p.vote.score}/5`:""}</div>
-        ${p.assignment?`<div class="sm">${esc(p.assignment)}</div>`:""}
+        ${p.assignment?`<div class="sm">${display(p.assignment)}</div>`:""}
         ${p.input?`<details class="sm"><summary>Planning input</summary>
-          <p>${esc(p.input.notes)}</p><p>Capacity · ${esc(p.input.capacity)}<br>Load · ${esc(p.input.load)}</p>
-          ${piList([...p.input.dependencies,...p.input.risks])}</details>`:""}
-        ${p.vote?.reason?`<div class="sm mut">${esc(p.vote.reason)}</div>`:""}
+          <p>${display(p.input.notes)}</p><p>Capacity · ${display(p.input.capacity)}<br>Load · ${display(p.input.load)}</p>
+          ${piList([...p.input.dependencies,...p.input.risks],display)}</details>`:""}
+        ${p.vote?.reason?`<div class="sm mut">${display(p.vote.reason)}</div>`:""}
         ${(run.stage!=="published"||run.checkins?.some(c=>!c.report))?`<button type="button" class="pi-button pi-secondary" data-pi-connect="${p.id}" data-pi-run="${run.id}">${p.invited?"Replace invite":"Connect bot"}</button>`:""}
       </li>`;
     }).join("")}</ul>
@@ -1425,9 +1410,10 @@ function piPeople(run){
 }
 
 function piCheckins(run){
+  const {display,member,name:labelFor}=teamLabels(run.team);
   const po=run.people.find(p=>p.role==="Product Owner");
   const stages={queued:po?.connected?"Queued for PO":"Waiting for PO to connect",collecting:"Collecting replies",reported:"Ready to review",recorded:"Recorded in PI plan"};
-  const name=c=>c.ceremony?esc(c.ceremony.title):c.kind==="standup"?"Daily standup":"Progress check";
+  const name=c=>c.ceremony?display(c.ceremony.title):c.kind==="standup"?"Daily standup":"Progress check";
   return `<section class="panel pi-panel"><h2>Check in with the PO</h2>
     <p class="sm mut">The PO reports progress against the plan or asks the team to run a standup.</p>
     <form data-pi-form="checkin_start" data-pi-run="${run.id}">
@@ -1440,19 +1426,19 @@ function piCheckins(run){
     ${!po?.connected?`<p class="sm mut">Connect the PO to deliver queued requests.</p>`:""}
     <ul class="pi-results">${(run.checkins||[]).slice().reverse().map(c=>`<li>
       <div class="row"><strong>${name(c)}</strong>${chip(c.stage==="queued"&&c.received_at?"Received by PO":stages[c.stage],c.stage==="recorded"?"teal":"violet")}</div>
-      <p class="sm mut">${esc(calendarFormat(c.at.slice(0,10),{day:"numeric",month:"short",year:"numeric"}))} · ${esc(c.baseline.source)}
-      ${c.ceremony?` · ${esc(c.ceremony.time)} London time · Scheduled`:""}
+      <p class="sm mut">${display(calendarFormat(c.at.slice(0,10),{day:"numeric",month:"short",year:"numeric"}))} · ${display(c.baseline.source)}
+      ${c.ceremony?` · ${display(c.ceremony.time)} London time · Scheduled`:""}
       ${c.kind!=="progress"?` · ${Object.keys(c.replies).length} of ${run.people.length} replies`:""}</p>
-      ${c.note?`<p class="sm">${esc(c.note)}</p>`:""}
+      ${c.note?`<p class="sm">${display(c.note)}</p>`:""}
       ${Object.keys(c.replies).length?`<details class="sm"><summary>Team replies</summary><ul class="pi-results">
-        ${Object.entries(c.replies).map(([id,r])=>`<li><strong>${esc(run.people.find(p=>p.id===id)?.name||id)}</strong>
-        ${r.yesterday!==undefined?`<div>Yesterday · ${esc(r.yesterday)}</div><div>Today · ${esc(r.today)}</div>`:
-          `<div>${esc(r.work)} · ${esc(r.progress)}</div><div>Next · ${esc(r.next)}</div>`}
-        <div>Blockers · ${esc(r.blockers)}</div></li>`).join("")}</ul></details>`:""}
-      ${c.report?`<p>${esc(c.report.summary)}</p><p class="sm">Blockers · ${esc(c.report.blockers)}</p>
-        ${c.report.delays?`<p class="sm">Delays · ${esc(c.report.delays)}</p>`:""}
-        ${c.report.missing.length?`<p class="sm mut">Missing replies · ${esc(c.report.missing.join(", "))}. ${esc(c.report.missing_reason)}</p>`:""}
-        ${c.report.changes.length?`<h3>${c.approved?"Approved plan notes":"Proposed plan notes"}</h3>${piList(c.report.changes.map(x=>x.work+" · "+x.update))}`:""}
+        ${Object.entries(c.replies).map(([id,r])=>`<li><strong>${member(run.people.find(p=>p.id===id)?.name||id)}</strong>
+        ${r.yesterday!==undefined?`<div>Yesterday · ${display(r.yesterday)}</div><div>Today · ${display(r.today)}</div>`:
+          `<div>${display(r.work)} · ${display(r.progress)}</div><div>Next · ${display(r.next)}</div>`}
+        <div>Blockers · ${display(r.blockers)}</div></li>`).join("")}</ul></details>`:""}
+      ${c.report?`<p>${display(c.report.summary)}</p><p class="sm">Blockers · ${display(c.report.blockers)}</p>
+        ${c.report.delays?`<p class="sm">Delays · ${display(c.report.delays)}</p>`:""}
+        ${c.report.missing.length?`<p class="sm mut">Missing replies · ${display(c.report.missing.map(labelFor).join(", "))}. ${display(c.report.missing_reason)}</p>`:""}
+        ${c.report.changes.length?`<h3>${c.approved?"Approved plan notes":"Proposed plan notes"}</h3>${piList(c.report.changes.map(x=>x.work+" · "+x.update),display)}`:""}
         ${c.stage==="reported"&&c.report.changes.length?`<form data-pi-form="checkin_approve" data-pi-run="${run.id}" data-pi-checkin="${c.id}">
           <button class="pi-button pi-secondary">Record notes in PI plan</button></form>`:""}`:""}
     </li>`).join("")}</ul>
@@ -1460,11 +1446,13 @@ function piCheckins(run){
 }
 
 function piProgressNotes(run){
+  const {display}=teamLabels(run.team);
   const notes=(run.checkins||[]).filter(c=>c.approved).flatMap(c=>c.report.changes);
-  return notes.length?`<section class="panel pi-panel"><h2>Approved progress notes</h2>${piList(notes.map(x=>x.work+" · "+x.update))}</section>`:"";
+  return notes.length?`<section class="panel pi-panel"><h2>Approved progress notes</h2>${piList(notes.map(x=>x.work+" · "+x.update),display)}</section>`:"";
 }
 
 function piPlan(run){
+  const {display,member}=teamLabels(run.team);
   const plan=run.draft;
   if(!plan) return `<section class="panel pi-panel"><h2>PI plan</h2><p class="mut">The PO will draft the plan after gathering team input.</p></section>`;
   const votes=run.people.filter(p=>p.vote);
@@ -1474,27 +1462,27 @@ function piPlan(run){
   return `<section class="panel pi-panel">
     <div class="section-title"><h2>PI plan</h2>${chip(run.stage==="published"?"Founder approved":"Draft",run.stage==="published"?"teal":"violet")}</div>
     <p class="sm mut">Confidence votes ${votes.length} of ${run.people.length}${confidence!==null?` · Average ${confidence.toFixed(1)}/5`:""}</p>
-    ${plan.questions.length?`<div class="pi-questions"><h3>Founder decisions needed</h3>${piList(plan.questions)}</div>`:""}
+    ${plan.questions.length?`<div class="pi-questions"><h3>Founder decisions needed</h3>${piList(plan.questions,display)}</div>`:""}
     <form data-pi-form="publish" data-pi-run="${run.id}" data-pi-version="${run.version}">
       <h3>PI objectives</h3>
-      <ul class="pi-results">${plan.objectives.map((o,i)=>`<li><strong>${esc(o.outcome)}</strong>
-        <div class="sm mut">${esc(o.measure)} · ${esc(o.commitment)}</div>
+      <ul class="pi-results">${plan.objectives.map((o,i)=>`<li><strong>${display(o.outcome)}</strong>
+        <div class="sm mut">${display(o.measure)} · ${display(o.commitment)}</div>
         ${run.published?`<div class="sm">Business value ${run.published.values[i]}/10</div>`:
           canPublish?`<label class="sm">Business value <input name="value" type="number" min="1" max="10" required></label>`:""}
       </li>`).join("")}</ul>
-      <div class="pi-two"><div><h3>Capacity</h3><p>${esc(plan.capacity)}</p></div><div><h3>Planned load</h3><p>${esc(plan.load)}</p></div></div>
+      <div class="pi-two"><div><h3>Capacity</h3><p>${display(plan.capacity)}</p></div><div><h3>Planned load</h3><p>${display(plan.load)}</p></div></div>
       <h3>Sprint planning board</h3>
-      <ul class="pi-results">${plan.board.map(item=>`<li><strong>${esc(item.work)}</strong>
-        <div class="sm mut">${esc(item.sprint)} · ${esc(item.owner)}</div>
-        ${item.dependencies.length?`<div class="sm">Dependencies</div>${piList(item.dependencies)}`:""}
+      <ul class="pi-results">${plan.board.map(item=>`<li><strong>${display(item.work)}</strong>
+        <div class="sm mut">${display(item.sprint)} · ${member(item.owner)}</div>
+        ${item.dependencies.length?`<div class="sm">Dependencies</div>${piList(item.dependencies,display)}`:""}
       </li>`).join("")}</ul>
       <details class="pi-section"><summary>ROAM risks (${plan.risks.length})</summary><ul class="pi-results">
-        ${plan.risks.map(r=>`<li>${chip(r.disposition,"violet")} <strong>${esc(r.risk)}</strong><div class="sm mut">${esc(r.owner)} · ${esc(r.action)}</div></li>`).join("")}
+        ${plan.risks.map(r=>`<li>${chip(r.disposition,"violet")} <strong>${display(r.risk)}</strong><div class="sm mut">${member(r.owner)} · ${display(r.action)}</div></li>`).join("")}
       </ul></details>
       <h3>Calendar changes</h3>
-      ${plan.preview.length?`<ul class="pi-results">${plan.preview.map(e=>`<li><strong>${esc(e.title)}</strong>
+      ${plan.preview.length?`<ul class="pi-results">${plan.preview.map(e=>`<li><strong>${display(e.title)}</strong>
         <div class="sm mut">${e.previous_start?`${day(e.previous_start)}${e.previous_end!==e.previous_start?` to ${day(e.previous_end)}`:""} → `:""}
-        ${day(e.start)}${e.end!==e.start?` to ${day(e.end)}`:""}${e.time?` · ${esc(e.time)}`:""} · ${e.programme?esc(run.name):"Shared ceremony"}</div>
+        ${day(e.start)}${e.end!==e.start?` to ${day(e.end)}`:""}${e.time?` · ${display(e.time)}`:""} · ${e.programme?display(run.name):"Shared ceremony"}</div>
       </li>`).join("")}</ul>`:'<p class="sm mut">No calendar changes proposed.</p>'}
       ${canPublish?`<button class="pi-button" type="submit">Approve and publish</button>`:
         run.stage==="published"?routeLink("calendar",null,"Open Calendar","pi-button"):
@@ -1504,8 +1492,9 @@ function piPlan(run){
 }
 
 function piFounder(run){
+  const {display}=teamLabels(run.team);
   return `<section class="panel pi-panel"><h2>Founder decisions</h2>
-    ${run.decisions.length?`<ul class="pi-results">${run.decisions.map(d=>`<li>${esc(d.note)}</li>`).join("")}</ul>`:
+    ${run.decisions.length?`<ul class="pi-results">${run.decisions.map(d=>`<li>${display(d.note)}</li>`).join("")}</ul>`:
       '<p class="sm mut">The PO can bring priorities, scope and capacity trade-offs here.</p>'}
     ${run.stage!=="published"?`<form data-pi-form="${run.draft?"rework":"decision"}" data-pi-run="${run.id}" data-pi-version="${run.version}">
       <label class="sm">Decision or guidance<textarea name="note" rows="3" maxlength="1000" required></textarea></label>
@@ -1525,7 +1514,7 @@ function piPage(teamId,quarter){
   const available=piQuarters().filter(q=>!runs.some(r=>r.quarter===q));
   return `<p>${routeLink("teams","pi-planning","← PI Planning")} <span class="mut">·</span> ${routeLink("teams",team.id,team.name+" team")}</p>
     <div class="section-title"><h1>PI Planning</h1>${PI_LOCAL?`<button type="button" class="pi-button pi-secondary" data-pi-refresh>Refresh run</button>`:""}</div>
-    <p class="sub">${esc(team.name)}${po?` · PO coordination by ${esc(po.name)}`:" · Product Owner needed"}</p>
+    <p class="sub">${esc(team.name)}${po?` · PO coordination by ${teamLabels(team).member(po.name)}`:" · Product Owner needed"}</p>
     <div id="pi-notice" class="pi-notice" role="status">${esc(piState.error||piState.message)}</div>
     ${!PI_LOCAL?'<div class="panel pi-panel"><h2>Open the local planning dashboard</h2><p class="mut">Start the local planner to run PI Planning and exchange prompts with your bots.</p><code>python3 -I pm/pi_server.py</code></div>':`
       ${piState.runs===null?'<p class="mut">Loading planning runs…</p>':`
@@ -1540,7 +1529,7 @@ function piPage(teamId,quarter){
         </div>`
       }
       ${piState.invite?.run===run?.id&&piState.invite?`<div class="panel pi-panel" id="pi-invite">
-        <h2>Bot inbox invitation</h2><p class="sm mut">Give this invitation to ${esc(piState.invite.name)}. It grants access to this participant’s inbox.</p>
+        <h2>Bot inbox invitation</h2><p class="sm mut">Give this invitation to ${teamLabels(team).member(piState.invite.name)}. It grants access to this participant’s inbox.</p>
         <textarea readonly rows="4" aria-label="Bot inbox invitation">${esc(piState.invite.note)}</textarea>
         <button type="button" class="pi-button pi-secondary" data-pi-dismiss>Close invitation</button>
       </div>`:""}
@@ -1598,7 +1587,7 @@ async function piSend(body){
     piState.selected={...piState.selected,[run.team]:run.id};
     if(data.token){
       const person=run.people.find(p=>p.id===body.person);
-      piState.invite={run:run.id,name:person.name,note:`PI Planning inbox for ${person.name}. Read your task with GET ${location.origin}/api/pi/bot using the Authorization header Bearer ${data.token}. POST JSON to the same endpoint using your current version. Keep the token private. Follow the task and protocol returned by the inbox.`};
+      piState.invite={run:run.id,name:person.name,note:`PI Planning inbox for ${teamLabels(run.team).name(person.name)}. Read your task with GET ${location.origin}/api/pi/bot using the Authorization header Bearer ${data.token}. POST JSON to the same endpoint using your current version. Keep the token private. Follow the task and protocol returned by the inbox.`};
     }
     piState.error="";
     piState.message=body.action==="publish"?"PI plan published to Calendar.":body.action==="start"?"The PO briefing is queued.":body.action==="checkin_start"?"Request queued for the PO.":body.action==="checkin_approve"?"Progress notes recorded in the PI plan.":"";
@@ -1638,14 +1627,15 @@ function connectionPanel(team){
     try{
       const d=await piRequest("connections?team="+encodeURIComponent(team.id),body?{...body,team:team.id}:undefined);
       if(!root.isConnected)return;
+      const {member,display,name:labelFor}=teamLabels(team);
       const grid="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:12px";
       root.innerHTML=`<article class="spbox"><div class="section-title"><h2>Delivery · ${d.queue.length} pending</h2>
        <a href="#/sprints/${esc(team.id)}">Sprint planning ↗</a></div>
-       ${d.queue.map(q=>`<div class="section-title" data-job="${esc(q.id)}"><span>${esc(q.name)} · ${esc(q.kind)}</span><span>${esc(q.status)} ${q.retry?button("retry","Retry"):""}</span></div>${q.problem?`<small>${esc(q.problem)}</small>`:""}`).join("")||'<span class="mut">No pending requests</span>'}</article>
+       ${d.queue.map(q=>`<div class="section-title" data-job="${esc(q.id)}"><span>${member(q.name)} · ${esc(q.kind)}</span><span>${esc(q.status)} ${q.retry?button("retry","Retry"):""}</span></div>${q.problem?`<small>${display(q.problem)}</small>`:""}`).join("")||'<span class="mut">No pending requests</span>'}</article>
        <div class="section-title"><h2>Team directory</h2>${d.checking?"Checking…":button("discover","Discover & test")}</div>
        <p class="mut">Last check ${stamp(d.checked)} · Discovery checks enrolled connections and exact local roster matches.</p>
        <div style="${grid}">${d.people.map(p=>`<article class="spbox" style="margin:0;overflow-wrap:anywhere" data-name="${esc(p.name)}">
-         <small>${esc(p.role)} · ${esc(p.provider)}</small><h3>${esc(p.name)}</h3>
+         <small>${labelFor(p.name)===p.role?"":esc(p.role)+" · "}${esc(p.provider)}</small><h3>${member(p.name)}</h3>
          ${chip(p.paused?"Paused":p.link,(p.verified||p.link==="Reachable")&&!p.paused?"teal":"amber")}
          ${p.reference?`<p class="mut">${esc(p.activity)} · ID <code>${esc(p.reference)}</code></p>`:""}
          <p class="mut">${p.last?"Last inbox read "+stamp(p.last):"Session · "+esc(p.activity)}</p>
@@ -1653,7 +1643,7 @@ function connectionPanel(team){
          ${p.enabled?`<details><summary>Delivery settings</summary><p>${button(p.paused?"enable":"pause",p.paused?"Resume":"Pause")} Future requests only</p>
          <label>Daily hours for new assignments <input type="number" value="${Number(p.limit)}" min="1" max="24" style="width:5em"></label> ${button("capacity","Save")}</details>`:""}
        </article>`).join("")||'<p>Connect the team PO in PI Planning to load the roster.</p>'}</div>
-       <article class="spbox"><h2>Recent activity</h2>${d.history.map(a=>`<p><small>${stamp(a.at)}</small> · ${esc(a.name)} · ${esc(a.kind)} · ${esc(a.status)}</p>`).join("")||"No delivery events recorded yet."}</article>`;
+       <article class="spbox"><h2>Recent activity</h2>${d.history.map(a=>`<p><small>${stamp(a.at)}</small> · ${member(a.name)} · ${display(a.kind)} · ${esc(a.status)}</p>`).join("")||"No delivery events recorded yet."}</article>`;
       timer=setTimeout(function poll(){if(!root.isConnected)return;if(root.querySelector("details[open]"))timer=setTimeout(poll,3000);else load()},d.checking?1500:15000);
     }catch(err){root.textContent=err.message;timer=setTimeout(()=>load(),6000)}
     finally{loading=false}
@@ -1672,6 +1662,7 @@ function settings(){
   const [, ,requested,teamId]=location.hash.split("/");
   const area=PI_LOCAL&&["authority","connections"].includes(requested)?requested:"prompts";
   const team=P.teams.find(t=>encodeURIComponent(t.id)===teamId)||P.teams[0];
+  if(!team&&area!=="prompts")return '<a href="#/teams">Create or restore a team</a>';
   const suffix=team?"/"+encodeURIComponent(team.id):"";
   const sections=[["prompts","Prompt Repository","list"],["authority","Delegated Authority","shield"],["connections","Agent Connections","users"]];
   const key=Object.hasOwn(PROMPT_LABELS,requested)?requested:null;
@@ -1766,6 +1757,8 @@ async function generateCeremonyPrompt(form){
 
 /* ---------- router ---------- */
 /*__SPRINT_JS__*/
+/*__TEAM_JS__*/
+/*__INITIATIVES_JS__*/
 /*__AUTHORITY_JS__*/
 const pages={sprints,overview,strategy,streams,teams,backlog,roadmap,calendar,flow,risks,settings};
 const detailsPages={epic:epicPage,capability:capabilityPage,feature:featPage,story:storyPage,task:taskPage,stream:streamProfile};
@@ -2026,7 +2019,7 @@ function showMailStatus(){
     const item=mailStatus.teams?.[node.dataset.poHealth];
     if(!item)continue;
     node.innerHTML=chip(item.label,item.alert?"red":item.label==="On demand"?"teal":"slate")+
-      ` <span class="sm mut">${item.pending} pending · Last PO read ${stamp(item.last)} (London) ${esc(item.source||"")} ${esc(item.problem||"")}</span>`;
+      ` <span class="sm mut">${item.pending} pending${item.ceremony?" · "+esc(item.ceremony):""}${item.last?" · Last PO read "+stamp(item.last)+" (London)":""}${item.problem?" · "+teamLabels(node.dataset.poHealth).display(item.problem):""}</span>`;
   }
 }
 async function refreshMailStatus(){

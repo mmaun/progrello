@@ -1,6 +1,6 @@
 # How Progrello is governed
 
-Progrello is an MIT-licensed project for local portfolio and sprint planning. Anyone can use it, fork it, report a bug, propose a feature, review a change or submit a pull request.
+Progrello is an MIT-licensed, AI-native programme management tool. Anyone can use it, fork it, report a bug, propose a feature, review a change or submit a pull request.
 
 ## Who decides
 

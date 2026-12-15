@@ -1,0 +1,50 @@
+.td-dialog{width:min(590px,95vw);max-height:90dvh;background:var(--bg2);border:1px solid var(--line);border-radius:22px;color:var(--text);padding:0;box-shadow:0 28px 100px #0005;overflow:auto;overflow-wrap:anywhere}
+.td-dialog::backdrop{background:#030c1cb0;backdrop-filter:blur(5px)}
+.td-head,.td-actions,.td-question,.td-state,.td-role,.td-summary{display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap}
+.td-head{padding:15px 22px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg2);z-index:2}
+.td-head h2,.td-body h3{margin:0;font-size:18px}
+.td-body{padding:22px;line-height:1.5}
+.td-question{justify-content:flex-start;font-size:18px}
+.td-user,.td-compose,.td-body details,.td-summary{background:var(--panel);border:1px solid var(--line);padding:13px;border-radius:15px;margin:16px 0}
+.td-user{margin-left:12%;max-height:110px;overflow:auto}
+.td-body code{display:block;white-space:pre-wrap;background:var(--bg);padding:10px;border-radius:9px}
+.td-body input,.td-body textarea{font:inherit;display:block;color:var(--text);background:var(--bg);width:100%;min-width:0;border:1px solid var(--line);border-radius:10px;padding:10px;resize:vertical}
+.td-body .td-compose textarea{background:transparent;border:0;padding:3px;margin-bottom:6px}
+.td-compose{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.td-compose .pg-voice{margin:0}
+.td-role input{flex:1 1 145px}
+.td-role,.td-state{padding:7px 0;border-bottom:1px solid var(--line)}
+.td-meta,.td-status,.td-chart .strategy-picture,.td-question .strategy-picture,.td-state span{color:var(--teal)}
+.td-meta,.td-state{font-size:13px}
+.td-status:not(:empty),.td-actions{margin-top:16px}
+.td-chart{margin:18px 0;display:grid;justify-items:center}
+.td-chart strong,.td-chart span:not(.strategy-picture){display:flex;align-items:center;gap:8px;border-radius:12px;border:1px solid var(--line);padding:12px;background:var(--panel);justify-content:center;text-align:center}
+.td-chart strong{border-color:var(--teal)}
+.td-chart strong:after{content:none}
+.td-chart>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));width:100%;gap:8px;position:relative;margin-top:24px;padding-top:10px;border-top:1px solid var(--tealdim)}
+.td-chart>div:before{content:"";position:absolute;left:50%;top:-25px;border-left:1px solid var(--tealdim);height:25px}
+.td-summary span{flex:1 1 220px;overflow-wrap:anywhere}
+.td-chart .strategy-picture{--icon-size:19px}
+@media(max-width:510px){.td-body,.td-head{padding:14px}.td-chart>div{grid-template-columns:1fr}.td-role .pg-voice{order:3}}
+.tm-link{background:none;color:var(--mut);border:0;cursor:pointer;margin-left:auto;font-size:13px;padding:6px}
+.tm-link:hover{color:var(--teal);text-decoration:underline}
+.tm-dialog .tm-person{display:grid;grid-template-columns:minmax(100px,1fr) minmax(130px,1.6fr) auto;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--line)}
+.tm-person .pg-voice{grid-column:1/-1;grid-row:2;margin:0}
+
+.tm-person input:read-only{background:var(--panel);color:var(--mut)}
+.tm-dialog .tm-danger{background:transparent;color:light-dark(#ad263b,#ff9999);border:1px solid currentColor}
+.tm-dialog .tm-footer{position:sticky;bottom:0;background:var(--bg2);padding:12px 0}
+.tm-dialog .td-status:empty{display:none}
+.tm-dialog .tm-members{margin-top:10px}
+@media(max-width:520px){.tm-dialog .tm-person{display:flex;flex-wrap:wrap}.tm-person strong{flex:1 1 100%}.tm-person input{flex:1 1 150px}}
+.tm-dialog .td-body>section>label{display:block}
+.tm-dialog .td-body>section>label input,.tm-dialog textarea{margin-top:4px}
+.tm-dialog .tm-person .pg-voice{margin:0}
+.tm-dialog .tm-person .pg-voice button:first-child{padding:6px}
+.tm-dialog .tm-person .pg-voice button:first-child[aria-pressed=true] span{display:inline}
+@media(min-width:521px){.tm-person .pg-voice{grid-row:auto;grid-column:auto}.tm-dialog .tm-person{grid-template-columns:minmax(95px,1fr) minmax(120px,1.5fr) auto auto}.tm-dialog .tm-person:has([data-person]){grid-template-columns:minmax(80px,1fr) auto minmax(90px,1fr) auto auto}}
+.td-thread{max-height:min(32dvh,265px);overflow:auto;overscroll-behavior:contain;padding-right:6px;margin-top:14px}
+.td-thread .td-user{width:fit-content;margin:10px 0 10px auto;max-width:88%;padding:9px 13px;max-height:none}
+.td-answer{border-left:2px solid var(--teal);padding:2px 12px;margin-bottom:6px}
+.td-answer b{color:var(--teal);font-size:13px}
+.td-answer p{margin:4px 0}

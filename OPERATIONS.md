@@ -87,3 +87,70 @@ Each sprint stores a decision register with its original PO requests, references
 A clear reference and confirmed outcome close an informational question. A unique contextual match requests confirmation from the paired PO. Ambiguous or conflicting decisions remain open. No model is invoked for routine matching. Confirmations may use the existing PO allowance. Unreported conversations are invisible to the planner.
 
 In **Sprint → Ask your PO → Already resolved**, choose an outcome and optionally link the matching evidence. **Decision history** shows the original question and updates. Closing a decision never authorises a job, removes a hold or changes scope. A separate execution request still requires its own policy check. Work already underway is unaffected.
+
+## Team designer
+
+1. Open **Teams → New team**. Describe the outcome. Local recommendations use Ollama on the planner computer with the same model as ceremony drafts. Keep credentials and confidential customer data out of the brief. If the model is unavailable, edit the labelled starter manually.
+2. Review the chart. Ask for a change, or edit the name, mission and roles directly. A team has one Product Owner and one to eleven other sessions. Repeated roles are allowed. Use **Choose where to run → Connect later** to approve just the roster.
+3. On the current Mac, click **Choose project folder**. Progrello checks Claude sign-in. Select the project in the Mac folder picker and confirm **Connect folder**. Review the exact account, folder and number of roles. **Approve & open sessions** starts Claude. On supported Macs, Progrello opens a team window with a named Terminal tab per role. Allow Terminal automation when prompted. Older versions and denied automation access can open separate windows. Existing sessions stay where they are. Approved local hosts reconnect when the planner restarts. They do not automatically replace missing terminals.
+
+### Separate desktop account or Linux
+
+1. For live terminals, choose the desktop username on this computer that owns the Claude Code login. Use a unique lowercase workspace label per project. The person controlling that account should run the host from a trusted copy of Progrello or extract the host ZIP in their account. Sign in to Claude Code first. Use Python 3.11+ and a Claude Code installation supporting named sessions, explicit session IDs and local agent discovery.
+2. In Terminal, from the folder containing `pm`, run the command shown by the designer. Choose a trusted project directory when prompted, or add `--workspace "/absolute/path/to/project"`. Use a separate project copy for experiments. All members of this team share the selected folder. Review tool permissions, avoid concurrent edits to the same files and grant access only to a planner account you trust.
+3. Confirm the host prompt and leave it running. In Progrello select **Check connection**. Review the actual account, path and session count. Approval opens one Claude session per role and records the identities. Check each window for Claude sign-in, trust and permission prompts. Sessions wait for assignments. Claude use can consume a paid allowance.
+4. Use **Teams → Claude sessions** to check identity and availability. The managed planner also prepares the PO inbox and registers team members. No sprint is approved or started by team creation. The standalone demo has no automatic dispatch. Use the same account and label to restart the host. Stop it with Ctrl+C. This does not close existing terminals. A closed or mismatched session is not silently replaced.
+
+The terminal host uses a local Unix socket with account checks. Anyone controlling the planner account can ask a running host to open terminals and deliver work with the host account's permissions. This is not an isolation boundary for mutually untrusted users. The host stores private role files, session identities and receipts under `~/.progrello-teams/`. The dashboard stores team designs under `data/`. Keep both private. Use macOS Terminal. Linux terminal launching with `x-terminal-emulator` is experimental. Windows is unsupported.
+
+### Identify a session
+
+On a Mac, the launcher labels each tab with its project, team and role, for example `Studio-Platform-PO`. Repeated roles are numbered. The Claude sessions panel shows the same labels. Labels describe the original pairing. The connector verifies the full saved session ID and working directory before dispatch.
+
+For wizard-connected teams, **Claude sessions → Open missing tabs** asks for confirmation before opening closed sessions. It skips existing peers and recently launched sessions. It uses the saved session ID and requests a resume when local Claude history exists. Older teams keep their internal peer names. This does not automatically start a sprint.
+
+## From initiative to sprint
+
+1. In **Backlog → New initiative**, select a team, describe the desired outcome and save. Drafts persist locally in the planner’s sprint data. Saving sends nothing.
+2. **Generate backlog** contacts the paired PO with the brief and team context. This needs a configured dispatcher, a verified PO terminal and enrolled engineers. The standalone demo supports drafts only.
+3. Expand epics, features and stories to review value, priority, acceptance, dependencies and preliminary hours. **Discuss** asks a question. **Request changes** asks for a replacement proposal. **Reject** ends review. **Approve backlog** confirms scope only.
+4. **Refine with team** opens a feature picker. Select one or more features. **Refine selected** requests estimates and dependency checks from the assigned engineers, then a PO review of only the selected pending stories. Only stories with positive confirmed hours and both checks can be selected. Recheck remaining work after blockers clear. If a request is interrupted, check the paired terminal before retrying. Live requests use your agent allowance.
+5. In **Sprints → + Plan sprint**, choose a scheduled sprint and select scope. Dates come from the team calendar. Current sprints use only the remaining time, including any partial day. Upcoming sprints use the full window. Any displayed session ceiling precedes individual commitments and availability checks. Past sprints save local retrospective scenarios for selected ready stories, with no agent contact, reservation or delivery. **Kick off sprint planning** starts team planning. Selected work is reserved. Unselected and explicitly deferred stories remain available. Sprint approval and starting delivery are separate actions.
+
+Existing plans are preserved. Scope already selected for a sprint is locked against replacement. Use a follow-up initiative for additional work. The planner adds refined records to the team’s planning context without rewriting the portfolio snapshot.
+
+Each sprint has one status tab. The active sprint opens first. Draft, approval and delivery views use the same tab. Repeated sprint names include a date.
+
+### Resolve refinement blockers
+
+In Backlog, open **Resolve blockers**, select affected features and optionally supply context or a decision. **Resolve selected** contacts the paired PO and the assigned engineers for previously reviewed, blocked stories only. The context is shared with those recipients. Keep credentials and sensitive records out of it.
+
+The PO proposes clarifications and may consult enrolled owners from the selected features in dependency order. Each reviewer receives the preceding replies. Expand **Team confirmations** to read the latest exchange. Assigned engineers reassess estimates and dependencies, and the PO checks their replies. Follow-up rounds require a concrete revised proposal and stop after three engineering rounds. These requests use your agent allowance. A missing confirmation keeps a story blocked. Expand **Blockers** for the issue, engineering owner and next action. Founder questions appear separately. When needed, include your answer as context on the next pass.
+
+The review saves planning notes and confirmed estimates. It does not approve changes to scope, perform implementation, start a sprint or grant operational permissions.
+
+### Discuss a sprint decision
+
+In **Your decisions**, select **Discuss** to send a single explanation request to that team’s connected PO. Reopen the thread to read the saved response. Type a follow-up and press Enter to send. Shift+Enter adds a line. Closing the conversation leaves the choice open.
+
+**Approve** accepts the displayed proposal for planning. **Reject** asks for an alternative. Either sends the decision immediately and starts a PO readiness review. Neither starts delivery, grants operational permissions or approves a release. Keep unrelated changes in the separate draft composer.
+
+## Local source for sprint assignments
+
+A verified terminal can be open in a different folder from the application. For connectors running under the planner's desktop account, an operator can supply a fixed source snapshot per team and sprint. From a trusted project Git root, list individual files you have reviewed for secrets and permission to share with the team.
+
+```sh
+python3 -I /path/to/progrello/pm/project_source.py TEAM_ID BOARD_ID src/example.py tests/test_example.py
+```
+
+Use the team and board identifiers from the sprint URL. The command copies selected regular source files from the local HEAD commit into a private, read-only directory under `~/.progrello-sources`. Uncommitted edits are excluded. The snapshot stays local until removed by the operator. File permissions protect against accidental edits. Processes running as the same account share its trust boundary.
+
+Set up the snapshot before starting local work. If execution is already waiting, request a PO recheck. An inspection reviewed as in progress can advance to implementation once on a manual recheck that day. The PO must verify prerequisites again. Only the isolated work folder is available for implementation, and the original checkout stays untouched. Review the returned files and test evidence before authorising any publication.
+
+## Review and corrections
+
+With local work enabled, the PO can return specific acceptance gaps to the original owner. The previous files are reference material. Each new assignment gets an isolated work folder, fresh prerequisites, the same terminal checks and the normal authority policy. A change of scope, a blocked story or an expired work window prevents dispatch.
+
+For older drafts in review, use **Ask PO to recheck** once. The PO identifies the remaining gaps. Subsequent actionable corrections trigger another PO planning pass after the safe queue drains. A decision, a missing prerequisite or a stopped queue can leave execution waiting. Each story allows up to two correction submissions per London day and four per sprint. Review the outstanding issue with the PO at the limit.
+
+Local acceptance requires the engineer’s files, test report and evidence plus the PO’s acceptance evidence. It stays **In review** for final sign-off. The PO can plan newly eligible work within the approved dates. Pushes, merges and deployments always remain separate.

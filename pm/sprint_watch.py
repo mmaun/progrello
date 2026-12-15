@@ -32,7 +32,7 @@ def view(board,width=100,details=False):
     ack=sum(bool(x.get('acknowledged')) for v in replies.values() for x in v['stories'].values())
     yield line(f"PROGRELLO   /   {board['team']}   /   {board['name']}   /   {board['phase'].upper()}")
     yield line(f"{r.get('title','Waiting for PO')}   |   {ack}/{len(rows)} acknowledged   |   "+
-        '   '.join(f"{sum(s['status']==k for s in rows)} {k.lower()}" for k in ('In progress','Blocked','Done')))
+        '   '.join(f"{sum(s['status']==k for s in rows)} {k.lower()}" for k in ('In progress','Blocked','Done','Deployed to DEV','Deployed to PRD')))
     for owner in sorted({s.get('owner') or 'Unassigned' for s in rows}):
         a=replies.get(owner)
         status=('Replied '+stamp(a['at'])) if a else r.get('issues',{}).get(owner,'Waiting for update')

@@ -34,7 +34,7 @@ def send(sock,obj):
 
 def request(config, job):
     with socket.socket(socket.AF_UNIX) as sock:
-        sock.settimeout(1 if job.get('operation') in ('ping','po_collect') else 260)
+        sock.settimeout(1 if job.get('operation') in ('ping','po_collect','team_probe') else 18 if job.get('operation')=='identities' else 260)
         sock.connect(config['socket'])
         verify(sock,config['uid'])
         send(sock,job)
@@ -213,7 +213,7 @@ def live_delivery(bot,job,root,timeout=220):
                 'Write just the requested JSON response object to '+str(reply)+'. No message back to the relay.')
         if job.get('kind')=='po_link' and is_role_request:
             import shlex
-            command='/usr/bin/python3 -I '+shlex.quote(str(Path(__file__).resolve()))+' post '+ ' '.join(shlex.quote(x) for x in (job['team'],role,job['board']))
+            command='/usr/bin/python3 -I '+shlex.quote(str(bot.get('post_helper') or Path(__file__).resolve()))+' post '+ ' '.join(shlex.quote(x) for x in (job['team'],role,job['board']))
             notice=('Progrello two-way channel for your existing PO terminal. Display this instruction here. '
                     'For this sprint proactively report material changes, blockers, questions and decisions as they occur using this exact local command: '+command+
                     ' followed by update, blocker, question or decision and a single safely quoted short plain text argument. Use status alone for receipts. '
@@ -239,9 +239,9 @@ def live_delivery(bot,job,root,timeout=220):
                 ' with story (exact ID), outcome (review, progress, or blocked), summary, evidence, tests, files (list of paths relative to the work folder), '
                 'and blocker (empty string if none). No approvals, no messages back to the sender.')
         instruction=('Use ListAgents to locate exactly one same-machine session named '+json.dumps(name)+
-            '. The connector already checked the directory and session ID. The expected local session ID starts with '+
-            json.dumps(peer['sessionId'][:8])+'. A missing directory in ListAgents is normal. If the visible ID conflicts, stop. '
-            'Use the exact local peer address from ListAgents for that unique name. Use SendMessage once to send it '
+            '. Stop if the exact name is absent or ambiguous. The connector already verified the full local '
+            'session UUID and project. ListAgents shows a separate messaging address in brackets. '
+            'Use that unique local peer address as shown by ListAgents. Use SendMessage once to send it '
             'the following fixed notice verbatim. No other recipients, no remote or cloud sessions, no subagents, no followups. '
             'Do not perform the assignment yourself. Return SENT on success, otherwise UNAVAILABLE. Notice: '+json.dumps(notice))
         marker.touch(exist_ok=False,mode=0o600)
@@ -288,8 +288,11 @@ def live_delivery(bot,job,root,timeout=220):
 
 def handle(cfg,job):
     import time
-    team=cfg['teams'][job['team']]
     mode=job.get('operation','estimate')
+    if cfg.get('host') and mode in ('team_probe','team_create','team_reopen'):
+        import team_host
+        return team_host.provision(cfg,job)
+    team=cfg['teams'][job['team']]
     if mode=='identities':return bindings(cfg,job['team'])
     if mode=='ping':
         return {'ok':True,'readiness':True,'delivery':True,'live_terminal':LIVE_TERMINALS,'relay_version':5,'po_outbox':LIVE_TERMINALS,'local_work':LIVE_TERMINALS,'terminal_status':{n:LIVE_STATUS.get((job['team'],n)) for n in team},'a2a':'0.3.0','parallel':True}
@@ -325,7 +328,12 @@ def envelope(job,mid):
 def unwrap(response,job,mid):
     key=task_key(job['team'],job['member'],mid)
     result=response.get('result',{})
-    if response.get('jsonrpc')!='2.0' or response.get('id')!=mid or result.get('id')!=key or result.get('status',{}).get('state')!='completed':
+    if response.get('jsonrpc')!='2.0' or response.get('id')!=mid or result.get('id')!=key:
+        raise ValueError('Agent did not complete this task')
+    status=result.get('status',{})
+    if status.get('state')=='failed' and status.get('reason')=='dispatch_unconfirmed':
+        raise ValueError('No confirmed live dispatch')
+    if status.get('state')!='completed':
         raise ValueError('Agent did not complete this task')
     return result['artifacts'][0]['parts'][0]['data']
 
@@ -385,8 +393,10 @@ def rpc(cfg,req,root):
             if not isinstance(data,dict):raise ValueError('Invalid agent response')
             task['artifacts']=[dict(artifactId=key,parts=[dict(kind='data',data=data)])]
             task['status']['state']='completed'
-        except Exception:
+        except Exception as exc:
             task['status']['state']='failed'
+            if str(exc)=='No confirmed live dispatch':
+                task['status']['reason']='dispatch_unconfirmed'
         save()
         return response(task)
 
@@ -519,7 +529,7 @@ def serve(cfg):
         path.chmod(0o666)
         server.listen(4)
         print('Ready for on-demand estimates. Keep this window open.',flush=True)
-        root=Path(__file__).resolve().parent/'receipts'
+        root=Path(cfg.get('host',{}).get('root',Path(__file__).resolve().parent))/'receipts'
         root.mkdir(mode=0o700,exist_ok=True)
         if root.is_symlink() or root.stat().st_uid!=os.getuid() or root.stat().st_mode & 0o077:
             raise PermissionError('Unsafe receipt directory')

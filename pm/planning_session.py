@@ -44,10 +44,16 @@ def change(handler,state,team,runs,body,brief):
     sp.require(not any(running(b) for b in state.get('briefs',[]) if b['team']==key),'Another planning session is already running for this team.')
     sp.require(not board or (not board.get('approvals') and board['end']>=datetime.now(ZoneInfo('Europe/London')).date().isoformat()),
                'Reopen approvals or select a current sprint before planning.')
+    if not board and brief.get('backlog_scope'):
+        import initiatives
+        taken=initiatives.allocated(state,brief['id'])
+        sp.require(not any(s['id'] in taken for s in brief['backlog_scope']),
+                   'A selected story is reserved by another sprint.')
     if action=='clarify_check':
         import blockers
         sp.require(board and last.get('watch'),'No open review.')
-        blockers.clarify(brief,board,dispatch.service['agents'][key],body.get('check'))
+        blockers.clarify(brief,board,dispatch.service['agents'][key],body.get('check'),body.get('context',''))
+        register.reconcile_planning_holds(board)
         transition(brief,'running','Checking the outstanding action')
         server.next_tick=0
         return
@@ -67,6 +73,14 @@ def change(handler,state,team,runs,body,brief):
         brief['managed']=True
         server.next_tick=0
         return
+    if action=='start_planning' and last.get('state')=='blocked' and not board and not brief.get('saved_update'):
+        waiting=[r for k,r in getattr(dispatch,'records',{}).items() if k.startswith(last['id']+':')]
+        if waiting and all(r.get('problem')=='Terminal busy' and not r.get('task') for r in waiting):
+            for r in waiting:
+                r.update(offline=False,next=0)
+            transition(brief,'running','Rechecking terminal availability')
+            server.next_tick=0
+            return
     if action=='resume_planning':
         sp.require(last.get('state')=='paused','No paused session.')
         transition(brief,'running','Resuming team review')
@@ -145,12 +159,16 @@ def reviewed(brief,board,report,ctx,answer,config):
     gaps={c['id'] for c in checks['checks'] if c['status'] in ('pending','fail')}
     if not report['ready'] or board.get('holds'):gaps.add('alignment')
     raw=answer.get('founder_decisions')
-    q['decisions']=[dict(decision=x['decision'][:150],recommendation=x['recommendation'][:320],
+    q['decisions']=[dict(decision=x['decision'][:1000],recommendation=x['recommendation'][:800],
         **{k:x[k][:300] for k in ('supersedes','new_evidence','blocked_outcome') if isinstance(x.get(k),str)})
         for x in (raw if isinstance(raw,list) else []) if isinstance(x,dict)
         and all(isinstance(x.get(k),str) and x[k].strip() for k in ('decision','recommendation'))][:30]
     separate_advice(q)
     register.review(board,q,answer)
+    # An independent evidence reply cannot silently settle a founder decision.
+    for prior in q.pop('pending_founder',[]):
+        if not any(register.norm(d['decision'])==register.norm(prior['decision']) for d in q['decisions']):
+            q['decisions'].append(prior)
     missing=register.outstanding(board)
     if q['state']=='ended':return
     if not q.get('clarify') and not missing and report['ready'] and checks['passed'] and not board.get('holds') and not q['decisions']:
@@ -175,6 +193,14 @@ def reviewed(brief,board,report,ctx,answer,config):
             q['asked'].append(fingerprint)
         live[n].append((k,msg[:500]))
     # One direct clarification when the PO names an owner but omits the question.
+    if q.get('resolve') and 'setup' in gaps and not q.get('asked_setup'):
+        setup=board.get('readiness_review',{}).get('checks',{}).get('setup')
+        follow=setup.get('follow_up') if isinstance(setup,dict) else None
+        owner=follow.get('owner') if isinstance(follow,dict) else None
+        if isinstance(owner,str) and owner in enabled:
+            q['asked_setup']=True
+            if not any(k=='setup' for k,_ in live[owner]):
+                live[owner].append(('setup',blockers.SETUP_QUESTION))
     if q.get('resolve') and 'runway' in gaps and not q.get('asked_runway'):
         runway=board.get('readiness_review',{}).get('checks',{}).get('runway')
         follow=runway.get('follow_up') if isinstance(runway,dict) else None
@@ -229,6 +255,7 @@ def reviewed(brief,board,report,ctx,answer,config):
     if not chosen:
         if p:p['due']=None
         return
+    if q.get('decisions'):q['pending_founder']=list(q['decisions'])
     po=chosen.pop('PO',{})
     board['definition_followup']=dict(team_questions=chosen,po_actions=po)
     if chosen:

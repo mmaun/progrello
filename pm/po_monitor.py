@@ -15,6 +15,7 @@ import pi_planning as pi
 import sprints
 import delivery_runtime as delivery
 import execution
+import decision_chat
 import po_channel
 import handoffs
 import authority
@@ -89,6 +90,7 @@ def pending(team, runs, state, since):
 
 
 def session_jobs(team,runs,state,since,inflight=None):
+    yield from decision_chat.jobs(team['id'],state)
     yield from execution.jobs(team['id'],state,datetime.now(execution.LONDON).date().isoformat())
     waiting=set()
     for brief in state.get('briefs',[]):
@@ -152,6 +154,10 @@ def summary(portfolio, runs, state, service, records):
         if standalone:
             checks.append(standalone)
         jobs = [records.get(event_id(event),{}) for event in queue]
+        check_ids = {e['id'] for e in queue if e['kind']=='check'}
+        ceremony = next((check['ceremony']['title'] for run in runs if run['team']==key
+                         for check in run.get('checkins',[]) if check['id'] in check_ids
+                         and (check.get('ceremony') or {}).get('title')), None)
         failed = any(j.get('failure') for j in jobs)
         overdue = any(time.time()-datetime.fromisoformat(e['at']).timestamp() >= ALERT_AFTER for e in queue)
         config = service.get('agents',{}).get(key)
@@ -172,7 +178,7 @@ def summary(portfolio, runs, state, service, records):
         else:
             label = 'Manual inbox' if owner else 'PO setup needed'
         result[key] = dict(name=team['name'], last=max(checks,default=None), pending=len(queue),
-                           label=label, alert=failed or overdue,
+                           label=label, ceremony=ceremony, alert=failed or overdue,
                            source=config.get('description') if enabled else None,
                            problem=next((j['problem'] for j in jobs if j.get('problem')), None))
     return dict(teams=result)
@@ -245,6 +251,13 @@ def prepare(team, event, runs, state, context):
         inbox = sprints.inbox(state,team,owner,context)
         brief = sprints.find(inbox['briefs'],event['id'])
         context=sprints.scoped(context,brief)
+        if brief.get('requested_start'):
+            inbox['brief_instructions'] += (' The sprint calendar dates are fixed. Use context.windows for remaining work dates and the start key in your reply. This overrides '
+                'any next-sprint defaults. Return sprint_draft first to recalculate team availability.')
+        if brief.get('backlog_scope'):
+            inbox['brief_instructions']+=(' Limit work to brief.backlog_scope. Include every selected story once, '
+                'use id as existing_id and copy title, acceptance, epic and feature verbatim. '
+                'Use estimate as engineering input. Reconfirm dates and capacity. No new stories.')
         if event['kind']=='consolidate':
             est=brief['estimation']
             if any(not est['replies'][name]['agreed'] for name in engineering.active(est)):
@@ -555,7 +568,9 @@ class Dispatcher:
                         n:m['daily_limit'] for n,m in settings.get('members',{}).items() if 'daily_limit' in m})
                     if not self.active:
                         survey_board=next((b for b in state['boards'] if session_brief and b['team']==team['id'] and b['id']==session_brief.get('board')),None)
-                        if event['kind'] in execution.KINDS:
+                        if event['kind']=='decision_chat':
+                            payload=decision_chat.payload(state,team['id'],event)
+                        elif event['kind'] in execution.KINDS:
                             if event['kind'] in execution.autonomy.KINDS:
                                 board_for_job=execution.locate(state,team['id'],event)[0]
                                 if not execution.locate(state,team['id'],event)[1].get('request') and any('reply' not in m and not m.get('decision_for') for m in board_for_job['execution'].get('messages',{}).values()):continue
@@ -703,6 +718,12 @@ class Dispatcher:
                                 features=estimate_worker.request(target,dict(operation='ping',team=team['id']))
                                 if features.get('relay_version',0)<4 or not features.get('local_work'):
                                     problem='Local work connector update required'
+                            if not problem and event['kind'] in execution.autonomy.KINDS:
+                                import project_source
+                                try:
+                                    project_source.attach(payload,team['id'],event['id'],target)
+                                except (ValueError,OSError):
+                                    problem='Check local project source and connector account'
                             policy_hold=False
                             if not problem and event['kind'] in authority.EVENTS:
                                 problem=authority.gate(Path(data),current_board,event,payload,info['reference'])
@@ -712,9 +733,19 @@ class Dispatcher:
                                 cycle.update(phase='waiting',summary=problem,updated=pi.now())
                                 pi.save_json(data,sprints.FILE,state)
                                 continue
+                            if problem=='Terminal busy' and session_brief:
+                                # Nothing sent yet. Preserve the request and check the same pinned terminal later.
+                                self.records[eid]=dict(record,offline=False,problem=problem,next=time.time()+20)
+                                session_brief['planning']['message']='Waiting for '+assigned+' to finish its current turn'
+                                pi.save_json(data,sprints.FILE,state)
+                                pi.save_json(PRIVATE,'delivery.json',self.records)
+                                continue
                             if problem:
                                 self.records[eid]=dict(offline=not policy_hold,authority=policy_hold,problem=problem,next=time.time()+20)
                                 if event['kind'] in execution.KINDS and execution.issue(state,team['id'],event,problem):
+                                    pi.save_json(data,sprints.FILE,state)
+                                if event['kind']=='decision_chat' and record.get('problem')!=problem:
+                                    decision_chat.locate(state,team['id'],event)['status']=problem+' · Will retry'
                                     pi.save_json(data,sprints.FILE,state)
                                 if record.get('problem')!=problem:pi.save_json(PRIVATE,'delivery.json',self.records)
                                 continue
@@ -727,6 +758,9 @@ class Dispatcher:
                                 payload=dict(operation='terminal',member=assigned,team=team['id'],kind=event['kind'],
                                     board=event['id'],round_id=eid if event['kind'] in ('local_work','po_route','route_notice') else eid+':'+str(record.get('attempts',0)),bound_id=info['reference'],
                                     response_protocol=protocol,payload=payload)
+                        if event['kind']=='decision_chat':
+                            decision_chat.locate(state,team['id'],event)['status']='Waiting for PO reply'
+                            pi.save_json(data,sprints.FILE,state)
                         if session_brief:
                             sessions.log(session_brief,event)
                             pi.save_json(data,sprints.FILE,state)
@@ -766,7 +800,10 @@ class Dispatcher:
                     if session_brief and event['kind'] in ('route','definitions','consolidate','staffing'):
                         value=answer.get('po_capacity_hours')
                         if type(value)==int and 0<=value<=744:session_brief['planning']['po_hours']=value
-                    if event['kind'] in execution.KINDS:
+                    if event['kind']=='decision_chat':
+                        decision_chat.receive(decision_chat.locate(state,team['id'],event),answer)
+                        pi.save_json(data,sprints.FILE,state)
+                    elif event['kind'] in execution.KINDS:
                         execution.accept(state,team['id'],event,answer,runs)
                         if event['kind'] in ('sprint_chat','recap') and record.get('decision_binding'):
                             execution.decision_sync.apply_reply(execution.locate(state,team['id'],event)[0],record,answer)
@@ -806,6 +843,9 @@ class Dispatcher:
                         alignment.save(portfolio,board,answer,self.definition_signature)
                         resolution.accept_terms(board,answer)
                         resolution.resolve_holds(board,answer)
+                        # Match the current reply before capturing the readiness context.
+                        sprints.register.record_impacts(board,answer)
+                        sprints.register.reconcile_planning_holds(board)
                         self.readiness_context['holds']=board.get('holds',[])
                         board['review_inputs']=resolution.fingerprint(portfolio,board,self.readiness_context)
                         sprints.readiness.save(board,self.readiness_context,answer,story_policy=True)
@@ -860,10 +900,19 @@ class Dispatcher:
                                 board['execution']['reviews'][cycle['request']].update(status='review',
                                     reason='PO review failed. Check the connection before retrying.')
                         pi.save_json(data,sprints.FILE,state)
+                    if event['kind']=='decision_chat':
+                        thread=decision_chat.locate(state,team['id'],event)
+                        thread['status']='Retry scheduled'
+                        if attempts>len(RETRIES):
+                            thread.pop('pending')
+                            thread['status']='No confirmed reply. Send a follow-up to try again.'
+                        pi.save_json(data,sprints.FILE,state)
                     delay = RETRIES[min(attempts,len(RETRIES))-1]
                     trace = [(Path(f.filename).name,f.name,f.lineno) for f in traceback.extract_tb(exc.__traceback__)]
                     print(type(exc).__name__,trace,flush=True,file=sys.stderr)
                     reason = str(exc) if str(exc) in ('Saved PO conversation unavailable','Claude session unavailable','PO inbox unavailable','No JSON action in PO response','Unexpected PO action','Expected a PO action') else 'Delivery or response validation failed'
+                    if str(exc)=='No confirmed live dispatch':
+                        reason='The connector could not confirm that the message was sent.'
                     correction=resolution.advice(exc)
                     if correction:
                         reason=correction

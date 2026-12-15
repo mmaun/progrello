@@ -28,13 +28,17 @@ def job(brief,name,state):
     policy=dict(est['policy'])
     limits=policy.pop('limits',{})
     policy['hours_per_day']=min(policy['hours_per_day'],limits.get(name,24))
-    return dict(team=brief['team'],member=name,policy=policy,window=draft['window'],
+    import team_capacity
+    at=pi.now()
+    w=draft['window']
+    return dict(team=brief['team'],member=name,policy=policy,window=w,
+                capacity_window=team_capacity.window_budget(w['id'],w['end'],at,policy['hours_per_day']),
                 previous_concerns=est.get('initial_replies',{}).get(name,{}).get('blockers'),
                 requested_at=pi.now(),goal=draft['goal'],
                 stories=[dict(row,index=i) for i,row in enumerate(draft['stories']) if est['owners'][i]==name and str(i) not in est.get('deferred',{})],
                 commitments=[{k:row.get(k) for k in ('title','hours','start','end','status')}
                   for b in state['boards'] if b['team']==brief['team'] and b['end']>=draft['window']['id']
-                  for row in b['stories'] if row.get('owner')==name and row['status'] not in ('Done','Deferred')])
+                  for row in b['stories'] if row.get('owner')==name and row['status'] not in s.COMPLETED + ('Deferred',)])
 
 def explanation(value):
     import json
@@ -51,7 +55,11 @@ def record(brief,name,answer):
         hours=min(e['policy']['hours_per_day'],e['policy'].get('limits',{}).get(name,24))
         days=lambda start,end:(date.fromisoformat(end)-date.fromisoformat(start)).days+1
         available=s.hours(answer['available'])
-        s.require(available<=days(w['id'],w['end'])*hours,'Invalid net capacity')
+        ceiling=days(w['id'],w['end'])*hours
+        if brief.get('backlog_scope') and brief.get('planning',{}).get('started'):
+            import team_capacity
+            ceiling=team_capacity.window_budget(w['id'],w['end'],brief['planning']['started'],hours)['ceiling']
+        s.require(available<=ceiling,'Invalid net capacity')
         required={i for i,n in enumerate(e['owners']) if n==name and str(i) not in e.get('deferred',{})}
         rows=[]
         daily={}

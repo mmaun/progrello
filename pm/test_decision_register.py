@@ -51,3 +51,21 @@ class Decisions(unittest.TestCase):
         self.assertTrue(reg.carry_capacity_only(b,'a',4))
         b['stories'][0]['hours']=2
         self.assertFalse(reg.carry_capacity_only(b,'a',3))
+
+class ConfirmationTests(unittest.TestCase):
+    def test_only_matching_applied_wording_is_reconciled(self):
+        issue="Form acceptance wording 'old label' versus agreed 'new label' needs founder confirmation. Owner: PO"
+        gate='Approval to deploy. Owner: Founder'
+        b=dict(id='example',phase='review',holds=[issue,gate])
+        reg.keep(b,'Requirement','Confirm the change to new label, as discussed.')
+        row=next(iter(b['planning_answers'].values()))
+        for impact in ['Pending', "Applied: unrelated acceptance reads 'new label'", "Applied: form acceptance reads 'different choice'"]:
+            row.update(impact=impact,reviewed='now')
+            reg.reconcile_planning_holds(b)
+            self.assertEqual(b['holds'],[issue,gate])
+        reg.record_impacts(b,dict(decision_actions=[dict(id=row['id'],impact="Applied: form acceptance reads 'new label'.")]))
+        reg.reconcile_planning_holds(b)
+        reg.reconcile_planning_holds(b)
+        self.assertEqual(b['holds'],[gate])
+        self.assertEqual([x['decision_id'] for x in b['resolved_holds']],[row['id']])
+        self.assertTrue(reg.pending_holds(b))

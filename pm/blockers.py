@@ -253,13 +253,24 @@ def signals(info,b):
     return out
 
 
+SETUP_QUESTION=(
+    'Report what you can actually verify now for development, testing and repository access, separately. '
+    'Use only permitted read-only local evidence in your existing session. Cite the project, files or '
+    'dated test results and exact missing prerequisite. No shell, network, credentials, changes or new grants. '
+    'Do not mistake scheduled checks or unrelated workspaces for verified access. Reconfirm prior planning '
+    'terms, handoffs, vote and Done where valid. Report any conflicts.')
+
+
 def arm(f,b,now):
     q=f['planning']
-    if (q['state']=='blocked' and q['message']=='Waiting for evidence or team access'
-            and 'observed' in q and q.get('automatic',0)<3 and not q.get('decisions') and not q.get('clarify')
-            and b and not b.get('approvals') and not f.get('saved_update')):
+    independent=q['state']=='decision' and any(
+        c['check'] not in ('backlog','goals') for c in q.get('concerns',[]))
+    waiting=q['state']=='blocked' and q['message']=='Waiting for evidence or team access'
+    if ((independent or waiting) and 'observed' in q and q.get('automatic',0)<3
+            and not q.get('clarify') and b and not b.get('approvals') and not f.get('saved_update')):
         q['watch']=dict(version=b['version'],due=now+3600)
-        q['message']='Watching for new evidence · hourly'
+        q['message']=('Founder decision open · checking team evidence hourly' if independent
+                      else 'Watching for new evidence · hourly')
 
 
 def revisit(dispatch,state,team,config,data,private,runs,now,today,portfolio=None):
@@ -270,16 +281,18 @@ def revisit(dispatch,state,team,config,data,private,runs,now,today,portfolio=Non
     for f in briefs:
         q=f.get('planning',{})
         w=q.get('watch')
-        if not w or q.get('state')!='blocked':continue
+        if not w or q.get('state') not in ('blocked','decision'):continue
         b=next((x for x in state['boards'] if x['team']==key and x['id']==f.get('board') and x.get('brief_id')==f['id']),None)
         token='watch-'+q['id']
         if (not b or b['phase']!='review' or b['version']!=w['version'] or b.get('approvals')
-            or b['end']<today or f.get('saved_update') or q.get('decisions') or q.get('clarify')
+            or b['end']<today or f.get('saved_update') or q.get('clarify')
             or b.get('definition_request') or b.get('pursuit',{}).get('stage')=='collecting'
             or q.get('automatic',0)>=3 or not (sprints.route(team,runs,state) or {}).get('run')):
             q.pop('watch')
             sessions.transition(f,'blocked','Review the latest plan and team access')
             return True
+        if q.get('decisions'):
+            q['pending_founder']=list(q['decisions'])
         if escalate(f,b,now):return True
         if portfolio and not q.get('board_sent'):
             lane=programme_lane(b,portfolio)
@@ -304,7 +317,8 @@ def revisit(dispatch,state,team,config,data,private,runs,now,today,portfolio=Non
             q['message']='Evidence unavailable · retrying hourly'
             return True
         if not any(q['observed'].get(k)!=v for k,v in observed.items()):
-            q['message']='Watching for new evidence · hourly'
+            q['message']=('Founder decision open · checking team evidence hourly' if q['state']=='decision'
+                          else 'Watching for new evidence · hourly')
             return True
         q.pop('watch')
         info=future.result()
@@ -406,7 +420,7 @@ def escalate(f,b,now):
     return True
 
 
-def clarify(brief,b,config,key):
+def clarify(brief,b,config,key,context=''):
     import sprints
     q=brief['planning']
     old=b.get('pursuit',{})
@@ -416,12 +430,17 @@ def clarify(brief,b,config,key):
     target=data.get('follow_up') if isinstance(data,dict) else None
     owner=target.get('owner') if isinstance(target,dict) else None
     members=config.get('engineering',{}).get('members',{})
-    sprints.require(item and q.get('watch',{}).get('version')==b['version'] and q['state']=='blocked'
+    sprints.require(item and q.get('watch',{}).get('version')==b['version'] and q['state'] in ('blocked','decision')
                     and not brief.get('saved_update') and not b.get('definition_request') and old.get('stage')=='waiting',
                     'Refresh the current readiness review first.')
     prompt=('The PO requested written clarification of the current planning position. Distinguish a confirmed decision today from future execution and re-verification. '
             'If an earlier written statement is still valid for this scope, restate it explicitly to the PO now. If withdrawn or uncertain, explain exactly why. '
             'Do not assert a future verification has happened. No execution or permission changes. ')
+    if q.get('decisions'):q['pending_founder']=list(q['decisions'])
+    if key=='setup':
+        prompt+=SETUP_QUESTION
+        q['asked_setup']=True
+        if context:prompt+=' Project context for this check only: '+pi.text(context,700)
     if key=='dor':
         owner=None
         invest=data.get('invest',{}) if isinstance(data,dict) else {}

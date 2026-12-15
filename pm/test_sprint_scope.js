@@ -17,3 +17,7 @@ assert.equal(ctx.sprintScopeStats([{status:"To do"}]).hours,null);
 assert.equal(ctx.sprintScopeModel([{status:"Deferred"}]).groups.size,0);
 assert.equal(ctx.sprintScopeModel([{status:"To do"}]).committed.length,1);
 console.log("Scope grouping, completion and deferral checks passed");
+const stages=["Done","Deployed to DEV","Deployed to PRD","In progress"].map(status=>({status}));
+assert.equal(ctx.sprintScopeStats(stages).done,3);
+assert.equal(ctx.sprintScopeStats(stages).percent,75);
+assert.equal(ctx.sprintScopeStats(stages).counts.get("Deployed to PRD"),1);

@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.join(WS, "pm"))
 from ceremony_schedule import apply_overrides, generate, iso_date, load_team_settings, resolve_team_clashes
 from pi_planning import published_calendar, read_runs
 import prompt_repository as prompts
+import team_design
 
 
 def load(name, default):
@@ -66,6 +67,10 @@ PTEMPLATE = open(os.path.join(WS, "pm", "portfolio.tpl.html")).read()
 PORTFOLIO_CSS = open(os.path.join(WS, "pm", "portfolio.css")).read()
 
 
+PTEMPLATE = PTEMPLATE.replace("/*__TEAM_JS__*/", open(os.path.join(WS,"pm","team_design.js")).read())
+PORTFOLIO_CSS += open(os.path.join(WS,"pm","team_design.css")).read()
+PTEMPLATE = PTEMPLATE.replace("/*__INITIATIVES_JS__*/", open(os.path.join(WS,"pm","initiatives.js")).read())
+PORTFOLIO_CSS += open(os.path.join(WS,"pm","initiatives.css")).read()
 PTEMPLATE = PTEMPLATE.replace("/*__SPRINT_JS__*/", open(os.path.join(WS,"pm","sprints.js")).read())
 PTEMPLATE = PTEMPLATE.replace("/*__AUTHORITY_JS__*/", open(os.path.join(WS,"pm","authority.js")).read())
 PORTFOLIO_CSS += open(os.path.join(WS,"pm","authority.css")).read()
@@ -81,6 +86,7 @@ PTEMPLATE = PTEMPLATE.replace("</body>", voice_controls + "</body>")
 def main():
     pf=load("portfolio.json",None)
     if not pf:raise SystemExit("Supply a local data/portfolio.json or run demo.py")
+    team_design.merge(DATA,pf)
     calendar=calendar_schedule({team['id'] for team in pf['teams']})
     pay=dict(p=pf,meta={},paths={},decision_headlines={},calendar=calendar,prompt_repository=prompts.load(DATA))
     html=PTEMPLATE.replace("/*__PORTFOLIO_CSS__*/", PORTFOLIO_CSS).replace("/*__DATA__*/null", json.dumps(pay).replace("<",r"\u003c"))

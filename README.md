@@ -3,11 +3,32 @@
 [![Checks](https://github.com/mmaun/progrello/actions/workflows/checks.yml/badge.svg)](https://github.com/mmaun/progrello/actions/workflows/checks.yml)
 [MIT licence](LICENSE)
 
-Plan a portfolio, follow a sprint and see which decisions need a human. Progrello runs on your computer. You can explore a fictional team with Python alone, then optionally connect a product owner and engineering agents.
+**Open-source, AI-native programme management for teams of people and AI agents.**
 
-[Download the latest release](https://github.com/mmaun/progrello/releases/latest) · [Contribute](CONTRIBUTING.md) · [Report a bug](https://github.com/mmaun/progrello/issues/new/choose)
+Describe what you want to deliver. Progrello connects your product owner with engineering agents to refine the backlog, estimate the work and bring you a sprint plan for approval. During delivery, you can ask what’s blocked, review evidence and decide what happens next.
 
-![Progrello showing three fictional room-booking epics, progress and a delivery risk](docs/overview.png)
+[Explore the website](https://progrello.com/) · [Run the demo](#run-the-demo) · [Download the latest release](https://github.com/mmaun/progrello/releases/latest) · [Contribute](CONTRIBUTING.md)
+
+[![Progrello product tour showing strategy, teams, sprint planning and delivery across 11 screens](docs/progrello.gif)](docs/tour.md)
+
+[Browse all 11 screenshots at your own pace](docs/tour.md) · [Open the interactive carousel](https://progrello.com/)
+
+## Features
+
+| What you want to do | How Progrello helps |
+| --- | --- |
+| **See where delivery is heading** | Connect strategic themes and value streams to epics. Expand the roadmap to see features, stories and milestones. |
+| **Build an AI team** | Describe a mission, review the suggested roles and edit the team chart. On macOS, open approved Claude Code sessions in named tabs and verify who receives each assignment. |
+| **Turn an idea into a backlog** | Give the product owner a brief. Review the proposed epics, features and stories, then choose which features the team should refine and estimate. |
+| **Plan a sprint** | Pick a scheduled sprint. Check remaining capacity, assignments, dependencies and readiness. Discuss open decisions with the product owner before kickoff. |
+| **Follow the work** | Ask the product owner for an update in sprint chat. Track each story on the board through review, completion and deployment to DEV and PRD. |
+| **Resolve review findings** | With local execution enabled, the product owner can return a specific gap to the original engineer, request fresh tests and review the revised files. Correction rounds are capped. |
+| **Run team ceremonies** | Schedule daily scrums, planning, refinement, reviews and retrospectives. Customise prompts and track blockers across teams. |
+| **Control what agents can do** | Set standing permissions and narrow them for a sprint. Pushes, merges and deployments remain under human control. Board updates only record deployment evidence. |
+
+**Which version should I try?** The [v0.1.0 release](https://github.com/mmaun/progrello/releases/tag/v0.1.0) introduces the portfolio demo and sprint decisions. This README describes the current source, including newer team design, backlog refinement, review corrections and deployment tracking. Use the source from this branch to try the latest changes.
+
+The dashboard runs locally. The fictional demo works offline. AI-assisted planning and execution require [configured agents](OPERATIONS.md) and may use a paid model allowance.
 
 ## Run the demo
 
@@ -44,15 +65,7 @@ Select **Teams → Edit team** to change the name, mission or roles. Add and rem
 
 **Delete team** asks for confirmation and removes a team from active views and scheduling. Use **Deleted teams → Restore** to bring it back. Deletion preserves sprint history and leaves open terminals running. It does not erase private data.
 
-## What you can explore
-
-| Area | What to try |
-| --- | --- |
-| Portfolio | Compare strategic themes, delivery progress and risks. |
-| Backlog and roadmap | Save a new initiative or expand an epic into features and stories. |
-| Teams and calendar | Inspect team roles and scheduled ceremonies. |
-| Sprints | Select refined backlog stories and explicitly kick off planning. |
-| Settings | Explore prompt templates, agent connections and delegated authority. |
+## Demo data
 
 The demo keeps the scheduler and agent dispatch off. It creates fictional records only when `data/portfolio.json` is missing. Running it again preserves the existing portfolio and rebuilds the dashboard. To try a different portfolio, use a **separate copy** and adapt the example in `demo.py` before first launch.
 

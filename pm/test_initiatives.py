@@ -157,3 +157,11 @@ class Workflow(unittest.TestCase):
         self.ask.side_effect=self.answer
         self.assertEqual(self.call('refine')['stage'],'Ready for sprint')
         self.assertEqual(len(self.ask.call_args_list[-2].args[1]['stories']),1)
+
+    def test_unique_role_to_member(self):
+        result=i.validate(proposal(),{'Member 1':'Engineer'}, {})
+        self.assertEqual({s['owner'] for _,_,s in i.rows(result)}, {'Member 1'})
+        with self.assertRaises(ValueError):
+            i.validate(proposal(),{'Member 1':'Engineer','Member 2':'Engineer'}, {})
+        with self.assertRaises(ValueError):
+            i.validate(proposal(),{'Member 1':'Designer'}, {})

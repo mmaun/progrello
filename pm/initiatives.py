@@ -8,7 +8,7 @@ from sprints import require, uid
 
 DRAFT = """As Product Owner, review the brief, team backlog, known architecture, strategy and team roles. Avoid duplicate work. Propose a prioritised product backlog, not a sprint. Highlight overlaps, assumptions and missing information in summary. Use one feature per distinct integration if requested. Return JSON:
 {summary,epics:[{title,outcome,success,theme,features:[{title,benefit,acceptance,stories:[{title,story,acceptance,owner,priority,hours,dependencies,enablers}]}]}]}.
-Use concise strings. theme is a supplied theme ID or null. owner is an exact engineer name from roster. priority is High, Medium or Low. hours is a provisional positive whole number per story or null if unknown. dependencies and enablers are strings. Use 'As a <role>, I want <action> so that <benefit>' and observable 'Given ... When ... Then ...' acceptance. Keep titles under 150 characters and other strings under 600. Max 60 stories. No implementation."""
+Use concise strings. theme is a supplied theme ID or null. owner must be an exact member key from roster. Its value describes the role. priority is High, Medium or Low. hours is a provisional positive whole number per story or null if unknown. dependencies and enablers are strings. Use 'As a <role>, I want <action> so that <benefit>' and observable 'Given ... When ... Then ...' acceptance. Keep titles under 150 characters and other strings under 600. Max 60 stories. No implementation."""
 ESTIMATE = """Review your assigned stories for feasibility, prerequisites, dependencies and acceptance. Return JSON {estimates:[{id,hours,ready,dependencies_confirmed,note}]} once per supplied story ID. Positive whole hours or null. Use booleans and a short reason. If uncertain, mark false. Planning only."""
 REVIEW = """As PO, review the engineering evidence, dependencies and enablers for each approved story. Return JSON {summary,checks:[{id,ready,note}]} for every story. Use booleans and short reasons. Require clear acceptance, feasible size and coordinated dependencies. No scope changes or sprint commitments."""
 
@@ -41,7 +41,13 @@ def validate(reply, roster, themes):
             epic['features'].append(feature)
             for s in group(f, 'stories', 60):
                 story = dict(id=uid(), **strings(s, 'title story acceptance owner priority dependencies enablers'))
-                require(s['owner'] in roster, 'Ask the PO to choose an enrolled engineer.')
+                # Designed teams use stable member keys and human-readable roles.
+                # A role is a valid alias only if the mapping is unambiguous.
+                owner = story['owner']
+                if owner not in roster:
+                    matches = [name for name,role in roster.items() if role==owner]
+                    require(len(matches)==1, 'Ask the PO to choose an enrolled engineer by exact member name.')
+                    story['owner'] = matches[0]
                 require(s['priority'] in ('High','Medium','Low'), 'Check story priorities.')
                 require(re.match(r'^As (?:an?|the) .+?\s+I want .+?\s+so that .+', story['story'], re.I|re.S)
                         and re.match(r'^Given\b.+?\bWhen\b.+?\bThen\b.+', story['acceptance'], re.I|re.S),

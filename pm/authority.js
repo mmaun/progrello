@@ -29,6 +29,7 @@ async function authorityEditor(q){
     const restoring=review==="inherit";
     const choice=d.catalogue.find(c=>c.key===selected);
     const diffs=d.catalogue.filter(c=>d.proposal[c.key]!==rules[c.key]&&!c.fixed);
+    const {member,display}=teamLabels(d.team);
     const teamName=P.teams.find(t=>t.id===d.team)?.name||"your team";
     const stats=sim.counts;
     const impact=sim.rows.length?[
@@ -56,7 +57,7 @@ async function authorityEditor(q){
       `<div class="da-row"><a href="${sprintBack}">← Sprint settings</a><a href="${href(d.team)}">Team policy ↗</a></div><h1>${esc(d.board_name)} · Delegated Authority</h1>`}
       <div class="da-row da-scope"><strong>${team?"Standing team policy":d.team_confirmed?"Inherited from "+esc(teamName)+(policy?" · Sprint limits":""):"No standing team policy"}</strong><span class="da-status">${status}</span></div>
       ${!team&&!d.team_confirmed?`<section class="da-main"><h2>Set up team authority first</h2><p>Confirm the standing permissions for ${esc(teamName)}. This sprint will inherit them automatically.</p><a href="${href(d.team)}">Review team recommendations ↗</a></section>`:""}
-      ${d.pending.length?`<section class="da-check"><h3>Needs your decision · ${d.pending.length}</h3>${d.pending.map(r=>`<p>${esc(r.member)} · ${esc(r.action)}</p><p>${esc(r.note)}</p><div class="da-tags">${btn("once:"+r.id,"Approve once")}${btn("decline:"+r.id,"Decline")}${btn("pick:"+r.key,"Change rule")}</div>`).join("")}</section>`:""}
+      ${d.pending.length?`<section class="da-check"><h3>Needs your decision · ${d.pending.length}</h3>${d.pending.map(r=>`<p>${member(r.member)} · ${esc(r.action)}</p><p>${display(r.note)}</p><div class="da-tags">${btn("once:"+r.id,"Approve once")}${btn("decline:"+r.id,"Decline")}${btn("pick:"+r.key,"Change rule")}</div>`).join("")}</section>`:""}
       ${team||d.team_confirmed||policy?`<section class="da-main"><h2>${team?heading:changes.length?"Review sprint limits":limits.length?"Limits for this sprint":"Using team permissions"}</h2>
       <p class="mut">${!policy&&!d.inherited?"No new access granted. ":""}${esc(until)}${d.inherited?" You can only tighten permissions here.":""}</p>
       ${d.repeated.map(k=>`<p>You've approved ${esc(title(k))} more than once. ${btn("pick:"+k,"Review this rule")}</p>`).join("")}
@@ -77,9 +78,9 @@ async function authorityEditor(q){
       <small>GitHub, PR approvals, pushes and merges stay with you. Changes affect future dispatches only.</small></section>`:""}
       ${showSim?`<section class="da-main da-sim"><h3>Policy preview · ${sim.rows.length} records</h3><p class="mut">No actions sent. Historical observations cannot prove that all conditions passed.</p>
       <div class="da-tags">${Object.entries(sim.counts).filter(([,n])=>n).map(([k,n])=>`<strong>${n} · ${names[k]}</strong>`).join("")}</div>
-      ${sim.rows.map(r=>`<div class="da-row"><span>${esc(time(r.at))} · ${esc(r.owner)} · ${esc(r.action)}</span><b>${r.held?"Review flag":names[r.outcome]}</b></div>`).join("")||"No matching records."}</section>`:""}
+      ${sim.rows.map(r=>`<div class="da-row"><span>${esc(time(r.at))} · ${member(r.owner)} · ${esc(r.action)}</span><b>${r.held?"Review flag":names[r.outcome]}</b></div>`).join("")||"No matching records."}</section>`:""}
       <details class="da-main"><summary>Decision history · ${d.history.length+d.requests.length}</summary>
-      ${[...d.history,...d.requests].sort((a,b)=>b.at.localeCompare(a.at)).map(h=>`<details><summary>${esc(time(h.at))} · ${esc(h.member||h.scope)} · ${esc(names[h.status]||names[h.action]||h.action)}</summary><p>${esc(h.note||"")} ${esc(h.reason||"")}</p>${Object.entries(h.rules||{}).map(([k,v])=>`<p>${esc(title(k))} · ${types[v]}</p>`).join("")}</details>`).join("")||"No decisions yet."}</details>`;
+      ${[...d.history,...d.requests].sort((a,b)=>b.at.localeCompare(a.at)).map(h=>`<details><summary>${esc(time(h.at))} · ${member(h.member||h.scope)} · ${esc(names[h.status]||names[h.action]||h.action)}</summary><p>${display(h.note||"")} ${display(h.reason||"")}</p>${Object.entries(h.rules||{}).map(([k,v])=>`<p>${esc(title(k))} · ${types[v]}</p>`).join("")}</details>`).join("")||"No decisions yet."}</details>`;
 
   }
   root.onclick=async e=>{

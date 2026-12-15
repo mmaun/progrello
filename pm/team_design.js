@@ -107,11 +107,13 @@ function designTeam(key){
     const rows=result.rows||{};
     const ready=Object.values(rows).filter(r=>r.verified).length;
     const total=proposal.roles.length;
+    const named=proposal.roles.map((role,i)=>({name:i?"Member "+i:"PO",role}));
+    const {member}=teamLabels({designed:true,named});
     const complete=ready===total;
     show("Claude sessions",`<h3>${esc(proposal.name)} · ${ready} / ${total} verified</h3>
       ${proposal.roles.map((role,i)=>{
-        const id=i?"Member "+i:"PO", r=rows[id];
-        return `<div class="td-state"><strong>${esc(result.labels?.[i]||role)}</strong><span>${esc(result.failed?.includes(id)?"Launch failed":r?.status||(result.retry?"Launch incomplete":"Waiting for host"))}</span></div>`;
+        const id=named[i].name, r=rows[id];
+        return `<div class="td-state"><strong>${member(id)}</strong><span>${esc(result.failed?.includes(id)?"Launch failed":r?.status||(result.retry?"Launch incomplete":"Waiting for host"))}</span></div>`;
       }).join("")}
       <p>${complete?(result.managed?"Connected. Send a brief when you’re ready.":"Terminals verified. Automatic dispatch is off in demo mode."):"Check Terminal for sign-in and folder trust prompts."}</p>
       <div class="td-actions">${result.guided&&Object.values(rows).some(r=>r.status==="Terminal not open")?button("ask-reopen","Open missing tabs"):""}${button(result.retry||result.failed?.length?"launch":"status",result.retry||result.failed?.length?"Retry launch":"Check again")}${button("open","View team",true)}</div>`);
@@ -235,6 +237,7 @@ async function teamManager(team){
   const button=(action,text,cls="pi-secondary")=>`<button type="button" class="pi-button ${cls}" data-action="${action}">${text}</button>`;
   let state,deleted,busy=false;
   function editor(){
+    const {member}=teamLabels({designed:state.designed,named:state.people});
     const fixed=state.locked||state.linked;
     view.innerHTML=`<label>Team name<input name="name" maxlength="64" value="${esc(state.name)}"></label>
       <label>Mission<textarea name="mission" rows="2" maxlength="1800" placeholder="What should the team deliver?">${esc(state.mission)}</textarea></label>
@@ -244,8 +247,8 @@ async function teamManager(team){
         const pinned=state.designed||state.linked||p.original;
         const po=p.role==="Product Owner"&&(state.designed||state.linked);
         return `<div class="tm-person">
-          ${pinned?`<strong>${esc(p.name)}</strong>`:`<input aria-label="Member ${i+1} name" data-person maxlength="80" placeholder="Member name" value="${esc(p.name)}">`}
-          <input data-role aria-label="Role for ${esc(p.name||"new member")}" maxlength="48" placeholder="Role" value="${esc(p.role)}" ${state.locked||po?"readonly":""}>
+          ${pinned?`<strong>${member(p.name)}</strong>`:`<input aria-label="Member ${i+1} name" data-person maxlength="80" placeholder="Member name" value="${esc(p.name)}">`}
+          <input data-role aria-label="Role for ${member(p.name||"new member")}" maxlength="48" placeholder="Role" value="${esc(p.role)}" ${state.locked||po?"readonly":""}>
           ${fixed||po||state.designed&&state.people.length<=2?"":button("remove-"+i,"Remove")}
         </div>`;
       }).join("")}</div>

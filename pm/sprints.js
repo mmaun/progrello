@@ -359,6 +359,7 @@ function sprints(){
   if(!PI_LOCAL) return '<h1>Sprints</h1>Open the local Progrello planner to use Sprints.';
   const [, ,key,requested]=location.hash.split('/');
   const team=P.teams.find(t=>t.id===key)||P.teams[0];
+  if(!team)return '<h1>Sprints</h1><a href="#/teams">Create or restore a team</a>';
   if(requested&&location.hash.endsWith("/settings/authority"))return authorityPage(team,requested);
   queueMicrotask(()=>sprintWorkspace(team,requested));
   return `<div class="section-title"><h1>Sprints</h1><div class="team-switch">${P.teams.map(t=>`<a href="#/sprints/${t.id}" ${team===t?'aria-current="true"':''}>${esc(t.name)}</a>`).join("")}</div></div>

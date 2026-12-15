@@ -192,3 +192,100 @@ function designTeam(key){
   dialog.showModal();
   if(existing)run("status");else draft();
 }
+
+document.addEventListener("click",event=>{
+  const trigger=event.target.closest("[data-manage-team],[data-deleted-teams]");
+  if(trigger)teamManager(trigger.dataset.manageTeam);
+});
+
+async function teamManager(team){
+  const dialog=document.createElement("dialog");
+  dialog.className="td-dialog tm-dialog";
+  dialog.setAttribute("aria-labelledby","tm-title");
+  dialog.innerHTML=`<div class="td-head"><h2 id="tm-title">${team?"Edit team":"Deleted teams"}</h2>
+    <button class="pi-button pi-secondary" data-action="close">Close</button></div>
+    <div class="td-body"><section></section><p class="td-status" role="status">Loading…</p></div>`;
+  document.body.append(dialog);
+  const view=dialog.querySelector("section"), status=dialog.querySelector("[role=status]");
+  const request=(action,data={})=>piRequest("team-design",{action,team,...data});
+  const button=(action,text,cls="pi-secondary")=>`<button type="button" class="pi-button ${cls}" data-action="${action}">${text}</button>`;
+  let state,deleted,busy=false;
+  function editor(){
+    const fixed=state.locked||state.linked;
+    view.innerHTML=`<label>Team name<input name="name" maxlength="64" value="${esc(state.name)}"></label>
+      <label>Mission<textarea name="mission" rows="2" maxlength="1800" placeholder="What should the team deliver?">${esc(state.mission)}</textarea></label>
+      <div class="td-actions"><h3>Roles · ${state.people.length}</h3>${fixed?"":button("add","+ Member")}</div>
+      ${state.locked?'<p class="mut sm">The roster is locked while the sprint or planning is active.</p>':state.linked?'<p class="mut sm">Role edits apply to future plans. Existing sessions and assignments stay paired.</p>':""}
+      <div class="tm-members">${state.people.map((p,i)=>{
+        const pinned=state.designed||state.linked||p.original;
+        const po=p.role==="Product Owner"&&(state.designed||state.linked);
+        return `<div class="tm-person">
+          ${pinned?`<strong>${esc(p.name)}</strong>`:`<input aria-label="Member ${i+1} name" data-person maxlength="80" placeholder="Member name" value="${esc(p.name)}">`}
+          <input data-role aria-label="Role for ${esc(p.name||"new member")}" maxlength="48" placeholder="Role" value="${esc(p.role)}" ${state.locked||po?"readonly":""}>
+          ${fixed||po||state.designed&&state.people.length<=2?"":button("remove-"+i,"Remove")}
+        </div>`;
+      }).join("")}</div>
+      <div class="td-actions tm-footer">${button("delete","Delete team","tm-danger")}${button("save","Save changes","")}</div>`;
+  }
+  function collect(){
+    state.name=view.querySelector('[name="name"]').value.trim();
+    state.mission=view.querySelector('[name="mission"]').value.trim();
+    view.querySelectorAll(".tm-person").forEach((row,i)=>{
+      state.people[i].role=row.querySelector("[data-role]").value.trim();
+      if(row.querySelector("[data-person]"))state.people[i].name=row.querySelector("[data-person]").value.trim();
+    });
+  }
+  function go(id){
+    history.replaceState(null,"",id?routeHref("teams",id):"#/teams");
+    location.reload();
+  }
+  dialog.onclose=()=>dialog.remove();
+  dialog.onclick=async event=>{
+    const action=event.target.closest("[data-action]")?.dataset.action;
+    if(busy||!action)return;
+    busy=true;status.textContent="";
+    try{
+      if(action==="close")return dialog.close();
+      if(action==="back")return editor();
+      if(action==="confirm"){
+        await request("delete",{version:state.version,confirm:true});
+        return go();
+      }
+      if(action.startsWith("restore-")){
+        const item=deleted[Number(action.slice(8))];
+        await request("restore",{team:item.id,version:item.version});
+        return go(item.id);
+      }
+      collect();
+      if(action==="delete"){
+        view.innerHTML=`<h3>Delete ${esc(state.savedName)}?</h3><p>${esc(state.locked||"This removes the team from active views and stops new team dispatches. Sprint history and open terminals are preserved. You can restore the team from Deleted teams.")}</p>
+          <div class="td-actions">${button("back","Cancel")}${state.locked?"":button("confirm","Delete team","tm-danger")}</div>`;
+        view.querySelector("button").focus();
+      }else if(action==="save"){
+        await request("edit",{version:state.version,name:state.name,mission:state.mission,
+          people:state.people.map(({name,role})=>({name,role}))});
+        go(team);
+      }else if(action==="add"||action.startsWith("remove-")){
+        if(action==="add")state.people.push({name:state.designed?"Member "+state.people.length:"",role:""});
+        else state.people.splice(Number(action.slice(7)),1);
+        if(state.designed)state.people.forEach((p,i)=>p.name=i?"Member "+i:"PO");
+        editor();
+        if(action==="add")view.querySelector(".tm-person:last-child input").focus();
+      }
+    }catch(error){status.textContent=error.message;status.scrollIntoView({block:"nearest"})}
+    finally{busy=false}
+  };
+  dialog.showModal();
+  try{
+    if(team){
+      state=await request("manage");
+      state.savedName=state.name;
+      state.people.forEach(p=>p.original=true);
+      editor();
+    }else{
+      deleted=(await request("deleted")).teams;
+      view.innerHTML=deleted.length?deleted.map((t,i)=>`<div class="td-state"><strong>${esc(t.name)}</strong>${button("restore-"+i,"Restore")}</div>`).join(""):"No deleted teams.";
+    }
+    status.textContent="";
+  }catch(error){status.textContent=error.message}
+}

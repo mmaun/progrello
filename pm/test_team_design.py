@@ -158,3 +158,54 @@ class TeamDesignTest(unittest.TestCase):
         with patch.object(host.subprocess,"run",side_effect=host.subprocess.TimeoutExpired("osascript",45)) as run:
             self.assertFalse(host.terminal_tab("file","QA",None))
             run.assert_called_once()
+
+    def test_manage_draft_and_restore_after_refresh(self):
+        key=self.api("approve",**self.spec)["team"]
+        model=self.api("manage",team=key)
+        model["name"]="Quality engineering"
+        model["people"].append(dict(name="Member 3",role="Tester"))
+        self.api("edit",team=key,**model)
+        with self.assertRaises(ValueError):
+            self.api("edit",team=key,**model)
+        current=self.api("manage",team=key)
+        self.assertEqual(current["people"][-1]["role"],"Tester")
+        with self.assertRaises(ValueError):
+            self.api("delete",team=key,version=current["version"])
+        self.api("delete",team=key,confirm=True,version=current["version"])
+        self.assertEqual(design.merge(self.root,dict(teams=[]))["teams"],[])
+        self.assertNotIn(key,design.live_designs(self.root))
+        with self.assertRaises(ValueError):
+            self.api("launch",team=key)
+        item=self.api("deleted")["teams"][0]
+        self.api("restore",team=key,version=item["version"])
+        self.assertEqual(self.api("manage",team=key)["name"],"Quality engineering")
+
+    def test_imported_team_preserves_backlog_and_inherited_roles(self):
+        team=dict(id="other",name="Simple",active_epics=["A"],named=[dict(name="Alex",role="Engineer")])
+        self.data["teams"].append(team)
+        model=self.api("manage",team="other")
+        model.update(mission="Work together",name="Simple team")
+        self.api("edit",team="other",**model)
+        fresh=dict(team,active_epics=["B"],named=[dict(name="Alex",role="Lead")])
+        result=design.merge(self.root,dict(teams=[fresh]))["teams"][0]
+        self.assertEqual(result["active_epics"],["B"])
+        self.assertEqual(result["named"][0]["role"],"Lead")
+        self.assertEqual(result["name"],"Simple team")
+        self.assertEqual(team["name"],"Simple")
+
+    def test_running_sprint_and_session_protection(self):
+        key=self.api("approve",**self.spec)["team"]
+        self.server.dispatcher=SimpleNamespace(service=dict(agents={key:{"paired":True}}))
+        model=self.api("manage",team=key)
+        self.assertTrue(model["linked"])
+        with self.assertRaises(ValueError):
+            self.api("edit",team=key,**dict(model,people=model["people"][:-1]))
+        self.api("edit",team=key,**dict(model,name="Renamed"))
+        design.pi.save_json(self.root,sprints.FILE,dict(boards=[dict(team=key,phase="started",end="2099-01-01")]))
+        model=self.api("manage",team=key)
+        with self.assertRaises(ValueError):
+            self.api("delete",team=key,confirm=True,version=model["version"])
+        model["people"][1]["role"]="Engineer"
+        with self.assertRaises(ValueError):
+            self.api("edit",team=key,**model)
+        self.assertEqual(self.api("manage",team=key)["name"],"Renamed")

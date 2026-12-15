@@ -18,6 +18,7 @@ BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 import build
 import team_design
+import team_manage
 import pi_planning as pi
 import pi_checkin as checkins
 import ceremony_runner
@@ -137,8 +138,8 @@ class Handler(BaseHTTPRequestHandler):
             if not self.founder():
                 return self.deliver(403, b"Open the dashboard from the local PI Planning launcher.", "text/plain")
             html = (BASE.parent / "dashboard" / "index.html").read_bytes()
-            teams = [v["team"] for v in team_design.designs(DATA).values()]
-            html = html.replace(b"/*__TEAM_LIST__*/[]", json.dumps(teams).replace("<",r"\u003c").encode())
+            teams = self.portfolio()["teams"]
+            html = html.replace(b"/*__TEAM_LIST__*/null", json.dumps(teams).replace("<",r"\u003c").encode())
             return self.deliver(200, html, "text/html; charset=utf-8")
         if not url.path.startswith("/api/pi/"):
             return self.reply(404, {"error": "Page unavailable."})
@@ -232,6 +233,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self.reply(200, {"sprints":self.sprint_mailbox(team,owner,self.request_data() if write else None,runs)})
                 return self.reply(403, {"error": "This inbox token is unavailable."})
             run, member = pair
+            pi.model_team(self.portfolio(),run["team"])
             sprint_team = pi.model_team(self.portfolio(), run["team"]) if member["role"]=="Product Owner" else None
             owner = sprints.route(sprint_team,runs,sprints.load(DATA)) if sprint_team else None
             assigned = owner and owner.get("run")==run["id"]
@@ -277,7 +279,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, message)
 
         if url.path == "/api/pi/runs" and not write:
-            return self.reply(200, {"runs": [pi.public_run(r) for r in runs]})
+            removed = team_manage.deleted(DATA)
+            return self.reply(200, {"runs": [pi.public_run(r) for r in runs if r["team"] not in removed]})
         if url.path == "/api/pi/calendar" and not write:
             calendar = build.calendar_schedule({t["id"] for t in self.portfolio()["teams"]})
             return self.reply(200, self.server.calendar_view(calendar))
@@ -310,13 +313,14 @@ class Handler(BaseHTTPRequestHandler):
             for team in candidates:
                 pi.create_run(runs, portfolio, calendar, {"team": team["id"], "quarter": quarter})
             pi.save_runs(DATA, runs)
-            return self.reply(200, {"runs": [pi.public_run(r) for r in runs], "count": len(candidates)})
+            return self.reply(200, {"runs": [pi.public_run(r) for r in runs if r["team"] in {t["id"] for t in portfolio["teams"]}], "count": len(candidates)})
         if action == "start":
             run = pi.create_run(runs, portfolio, calendar, body)
         else:
             run = next((r for r in runs if r["id"] == body.get("run")), None)
             if not run:
                 raise ValueError("Choose an existing planning run.")
+            pi.model_team(portfolio,run["team"])
             if action == "connect":
                 token = pi.issue_token(run, body.get("person"))
                 for member in run["people"]:
@@ -373,7 +377,7 @@ def main(argv=None):
         server.prompt_worker = prompt_worker
         server.prompt_job = None
         if sys.platform=="darwin":
-            prompt_worker.submit(team_design.team_wizard.restore,team_design.designs(DATA),
+            prompt_worker.submit(team_design.team_wizard.restore,team_design.live_designs(DATA),
                                  team_design.local_account(),team_design.probe)
         server.scheduler_enabled = not args.no_scheduler
         server.scheduler_status = {"active": server.scheduler_enabled}

@@ -9,6 +9,7 @@ import estimate_worker as worker
 import pi_planning as pi
 import prompt_repository
 import team_host
+import team_manage
 import team_wizard
 import sys
 
@@ -23,7 +24,15 @@ def designs(data):
 def merge(data, portfolio):
     known = {t["id"] for t in portfolio["teams"]}
     portfolio["teams"].extend(v["team"] for k,v in designs(data).items() if k not in known)
+    records = team_manage.edits(data)
+    portfolio["teams"] = [team_manage.overlay(t,records.get(t["id"])) for t in portfolio["teams"]
+                          if not records.get(t["id"],{}).get("deleted")]
     return portfolio
+
+
+def live_designs(data):
+    removed = team_manage.deleted(data)
+    return {k:v for k,v in designs(data).items() if k not in removed}
 
 
 def propose(brief, previous):
@@ -145,11 +154,16 @@ def is_guided(host):
 def api(server,data,portfolio,body):
     action = body.get("action")
     saved = designs(data)
+    if action in ("manage","edit","delete","restore","deleted"):
+        return team_manage.api(server,data,portfolio,saved,body)
+    removed = team_manage.deleted(data)
+    if body.get("team") in removed:
+        raise ValueError("Restore the team before reconnecting it.")
     if action == "setup":
         return dict(planner=local_account(), guided=sys.platform=="darwin", managed=bool(server.dispatcher),
                     profiles=list({(x["host"]["account"],x["host"]["profile"]):dict(
                         account=x["host"]["account"],profile=x["host"]["profile"],workspace=x["host"]["workspace"])
-                        for x in saved.values() if x.get("host")}.values()))
+                        for k,x in saved.items() if k not in removed and x.get("host")}.values()))
     if action in ("pick_folder","folder_status"):
         return team_wizard.request(server,body,local_account(),probe)
     if action == "probe":
@@ -205,6 +219,7 @@ def api(server,data,portfolio,body):
         host = probe(body["account"],body.get("profile","default"))
         if host["host"] != body.get("host") or host["workspace"] != body.get("workspace"):
             raise ValueError("Check the host again.")
+        item["team"] = pi.model_team(portfolio,key)
         item["host"] = host
         item["guided"] = is_guided(host)
         pi.save_json(data,FILE,saved)

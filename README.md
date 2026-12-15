@@ -38,6 +38,12 @@ Open **Teams → New team**. Describe the outcome, review the proposed roles and
 
 **Connect later** saves the roster without opening any terminals. On your Mac, select **Choose project folder** and confirm the folder. Review the team before approving one Claude Code session per role. See [team setup](OPERATIONS.md#team-designer) for other desktop accounts. This optional step requires a trusted project, a signed-in desktop account and explicit approval. The demo leaves automated sprint delivery off.
 
+### Manage an existing team
+
+Select **Teams → Edit team** to change the name, mission or roles. Add and remove members before pairing. Active sprints and planning lock the roster. Paired teams keep their session identities and Product Owner. Role changes apply to future planning, leaving existing terminal instructions and sprint records unchanged.
+
+**Delete team** asks for confirmation and removes a team from active views and scheduling. Use **Deleted teams → Restore** to bring it back. Deletion preserves sprint history and leaves open terminals running. It does not erase private data.
+
 ## What you can explore
 
 | Area | What to try |

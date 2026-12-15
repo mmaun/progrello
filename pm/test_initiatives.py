@@ -314,3 +314,15 @@ class Workflow(unittest.TestCase):
                        dict(team='a',action='retrospective',sprint=past['id'],stories=ids))
             self.ask.assert_not_called()
             self.assertFalse(i.allocated(sp.load(self.data)))
+
+    def test_pending_sprint_already_has_a_workspace(self):
+        event=dict(type='sprint-planning',programme='a',sprint='Sprint',sprint_start='2099-02-01',sprint_end='2099-02-14')
+        with patch('build.calendar_schedule',return_value=dict(events=[event])):
+            state=sp.load(self.data)
+            window,=sp.planning_windows('a',state)
+            state['briefs']=[dict(team='b',sprint=window)]
+            self.assertEqual(sp.planning_windows('a',state),[window])
+            state['briefs'][0]['team']='a'
+            self.assertFalse(sp.planning_windows('a',state))
+            with self.assertRaises(ValueError):
+                sp.choose_window('a',state,dict(action='plan_ready',sprint=window['id']))

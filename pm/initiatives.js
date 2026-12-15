@@ -139,15 +139,16 @@ async function loadInitiatives(){
   }catch(e){root.textContent=e.message}
 }
 
-async function sprintDates(team){
-  const {windows}=await piRequest("sprints",{team:team.id,action:"planning_windows"});
+async function sprintDates(team,briefs){
+  const periods=await piRequest("sprints",{team:team.id,action:"planning_windows"});
+  const windows=periods.windows.filter(w=>w.kind==="Past"||!briefs.some(b=>!b.board&&b.planning?.state!=="ended"&&(b.sprint||b.draft?.window)?.end===w.end));
   if(!windows.length)throw Error("No configured sprints.");
   const label=d=>new Date(d+"T12:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});
   return `<label>Sprint<select required name="sprint">${windows.map(w=>`<option value="${esc(w.id)}" data-kind="${esc(w.kind)}" data-hours="${esc(w.ceiling??"")}" data-work="${esc(w.work_start?label(w.work_start):"")}">${esc(w.name)} · ${label(w.id).slice(0,-5)} – ${label(w.end)}</option>`).join("")}</select></label>
     <p class="mut" data-period></p>`;
 }
 
-async function chooseReady(team){
+async function chooseReady(team,briefs=[]){
   let data;
   try{data=await piRequest("initiatives")}catch(e){$("#spError").textContent=e.message;return}
   const groups=data.items.filter(i=>i.team===team.id&&i.busy!=="revise"&&["Ready for sprint","Needs refinement"].includes(i.stage)).map(i=>({
@@ -159,14 +160,16 @@ async function chooseReady(team){
     return;
   }
   let dates;
-  try{dates=await sprintDates(team)}catch(e){$("#spError").textContent=e.message;return}
+  try{dates=await sprintDates(team,briefs)}catch(e){$("#spError").textContent=e.message;return}
   const dialog=initiativeDialog("Plan · "+team.name,`${dates}${groups.map(g=>`<h3>${esc(g.title)}</h3>${g.stories.map(s=>`
     <label class="in-choice"><input type="checkbox" name="story" value="${esc(s.id)}" data-hours="${s.estimate}">
       <span>${esc(s.title)}<small>${esc(s.owner)} · ${esc(s.priority)}</small></span>${s.estimate} h</label>`).join("")}`).join("")}
     <div class="td-actions"><output>0 selected</output><button disabled class="pi-button">Kick off sprint planning</button></div>`,
     async form=>{
-      await piRequest("sprints",{team:team.id,action:period().dataset.kind==="Past"?"retrospective":"plan_ready",stories:form.getAll("story"),sprint:form.get("sprint")});
-      render();
+      const result=await piRequest("sprints",{team:team.id,action:period().dataset.kind==="Past"?"retrospective":"plan_ready",stories:form.getAll("story"),sprint:form.get("sprint")});
+      if(period().dataset.kind!=="Past"&&result.briefs?.[0]){
+        location.hash="#/sprints/"+encodeURIComponent(team.id)+"/"+encodeURIComponent(result.briefs[0].id);
+      }else render();
     });
   const period=()=>dialog.querySelector("select[name=sprint]").selectedOptions[0];
   const refreshPeriod=()=>{

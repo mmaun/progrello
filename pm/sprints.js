@@ -355,6 +355,44 @@ async function sendPlanningUpdate(request,id,body,expectedStart,connected){
   }
 }
 
+// A proposal and its eventual board share one calendar slot. Keep both URLs usable.
+function sprintTabs(data,requested,today,readiness=()=>({})){
+  const slots=new Map(),aliases=new Map(),older=[];
+  function add(board,brief){
+    const period=board||brief.sprint||brief.draft?.window;
+    const id=board?.id||brief.id;
+    const end=period?.end;
+    const key=end||id;
+    let tab=slots.get(key);
+    if(!tab){
+      const state=brief?.planning?.state;
+      const check=board?.phase==="review"&&brief?readiness(board,brief):{};
+      const status=board?.phase==="completed"?"Completed":
+        end&&end<today?"Ended":board?.phase==="started"?"Active":
+        check.ready?"Ready to start":check.approvable?"Awaiting approval":
+        state==="decision"?"Decision needed":state==="paused"?"Paused":
+        state==="blocked"?"Blocked":state==="ended"?"Stopped":
+        state==="running"?"Planning":board?"In review":"Draft";
+      const priority=status==="Active"?0:status==="Ended"||status==="Completed"?3:
+        period&&((period.calendar_start||period.start||period.id)<=today)&&end>=today?1:2;
+      tab={id,board,brief,period,end,status,priority,name:period?.name||"Unscheduled"};
+      slots.set(key,tab);
+    }else if(brief)older.push(brief);
+    for(const alias of [id,brief?.id,board?.brief_id])if(alias)aliases.set(alias,tab);
+  }
+  for(const board of data.boards){
+    add(board,data.briefs.find(b=>b.id===board.brief_id||b.board===board.id));
+  }
+  for(const b of data.briefs){
+    if(aliases.has(b.id))continue;
+    if(!b.sprint&&!b.draft?.window&&!b.planning){older.push(b);continue}
+    add(null,b);
+  }
+  const tabs=[...slots.values()].sort((a,b)=>a.priority-b.priority||
+    (a.priority===3?-1:1)*(a.end||"9999").localeCompare(b.end||"9999"));
+  return {tabs,selected:aliases.get(requested)||tabs[0],older};
+}
+
 function sprints(){
   if(!PI_LOCAL) return '<h1>Sprints</h1>Open the local Progrello planner to use Sprints.';
   const [, ,key,requested]=location.hash.split('/');
@@ -855,17 +893,11 @@ function sprintWorkspace(team,requested){
       <section class="spbox founder-chat"><h2>Request changes</h2>${feedback}</section>
     </article>`;
   }
-  function backlogView(){
-    return `<div class="section-title"><h2>Founder review</h2>
-      <div class="row"><a href="#/backlog">Backlog</a><button type="button" class="pi-button" data-choose-ready>Choose ready stories</button></div></div>
-      ${data.briefs.length?"":'<p class="mut">Select refined stories to plan your first sprint.</p>'}
+  function teamDetails(older){
+    return `<div class="sprint-extras">
       <details class="spbox"><summary>PO connection</summary>${connection()}</details>
-      ${data.briefs.map((brief,i)=>{
-        if(!i)return proposal(brief);
-        const sprint=data.boards.find(board=>board.id===brief.board)||brief.draft?.window;
-        return `<details class="spbox other-sprint"><summary>${sprint?range(sprint):"Other request"}</summary>${proposal(brief)}</details>`;
-      }).join("")}
-
+      ${older.length?`<details class="spbox"><summary>Earlier planning requests · ${older.length}</summary>
+        ${older.map(b=>`<details class="other-sprint"><summary>${esc(b.draft?.window?.name||b.sprint?.name||"Unscheduled")} · ${esc(b.created?.slice(0,10))}</summary>${proposal(b)}</details>`).join("")}</details>`:""}
       ${(data.retrospectives||[]).map(r=>`<details class="spbox"><summary>Retrospective · ${range(r.window)} · ${r.stories.length} stor${r.stories.length===1?"y":"ies"} · ${sum(r.stories,"estimate")} h</summary>
         <p class="mut">Planning scenario · no remaining capacity or delivery commitment</p>
         ${r.stories.map(s=>`<p>${esc(s.title)} · ${s.estimate} h</p>`).join("")}</details>`).join("")}
@@ -877,7 +909,7 @@ function sprintWorkspace(team,requested){
       ${data.epics.length?`<details class="spbox"><summary>Previous backlog drafts</summary>
         ${data.epics.map(e=>`<h3>${esc(e.title)}</h3>${e.features.map(f=>`<details><summary>${esc(f.title)}</summary>
           ${f.stories.map(s=>`<p>${esc(s.title)}<br><span class="mut">${esc(readable(s.acceptance))}</span></p>`).join("")}</details>`).join("")}`).join("")}
-      </details>`:""}`;
+      </details>`:""}</div>`;
   }
   function card(s,b){
     return `<details class="spcard"><summary><small>${esc([s.epic,s.feature].filter(Boolean).join(" › "))}</small><strong>${esc(s.title)}</strong>
@@ -1081,7 +1113,10 @@ function sprintWorkspace(team,requested){
   }
   let sprintView=location.hash.endsWith("/settings")?"settings":"home";
   function boardView(b){
-    if(b.phase==="review")return proposal(data.briefs.find(item=>item.board===b.id));
+    if(b.phase==="review"){
+      const brief=data.briefs.find(item=>item.board===b.id||item.id===b.brief_id);
+      if(brief)return proposal(brief);
+    }
     const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/London"}).format(new Date());
     const plan=b.plan, members=Object.entries(plan?.members||{}), rows=Object.values(plan?.members||{});
     const group=status=>b.stories.filter(s=>s.status===status);
@@ -1109,10 +1144,26 @@ function sprintWorkspace(team,requested){
     $("#fresh").textContent="Sprint data · "+new Date().toLocaleTimeString("en-GB");
     const savedThreads=new Map([...root.querySelectorAll("[data-thread]")].map(el=>[el.dataset.thread,el]));
 
-    const board=data.boards.find(b=>b.id===requested);
-    $("#spView").innerHTML=`<div class="team-switch"><a href="${base}" aria-current="${!board}">Planning</a>
-    ${data.boards.map(b=>`<a href="${base}/${b.id}" aria-current="${b===board}">${esc(b.name)} · ${dateLabel(b.start)}</a>`).join("")}</div>
-    ${board?boardView(board):backlogView()}`;
+    const today=new Date().toLocaleDateString("sv-SE",{timeZone:"Europe/London"});
+    const {tabs,selected,older}=sprintTabs(data,requested,today,sprintReadiness);
+    if(selected&&selected.id!==requested){
+      requested=selected.id;
+      history.replaceState(null,"",base+"/"+encodeURIComponent(requested)+(sprintView==="settings"?"/settings":""));
+    }
+    const links=tabs.map(tab=>{
+      const repeat=tabs.some(t=>t!==tab&&t.name===tab.name);
+      const title=repeat&&tab.end?tab.name+" · "+dateLabel(tab.end):tab.name;
+      const tone=tab.status==="Active"?"active":tab.priority===3?"past":
+        ["Decision needed","Blocked","Paused"].includes(tab.status)?"attention":"planning";
+      return `<a href="${base}/${encodeURIComponent(tab.id)}" ${tab===selected?'aria-current="page"':""}
+        title="${tab.end?range(tab.period):esc(tab.name)}"><b>${esc(title)}</b><span class="st-${tone}">· ${tab.status}</span></a>`;
+    }).join("");
+    const content=!selected?'<section class="spbox"><h2>No sprints yet</h2><p class="mut">Choose a sprint and ready stories to begin planning.</p><a href="#/backlog">Open backlog →</a></section>':
+      selected.board?boardView(selected.board):proposal(selected.brief);
+    $("#spView").innerHTML=`<nav class="sprint-tabs" aria-label="Team sprints">
+      <button type="button" class="pi-button" data-choose-ready>+ Plan sprint</button>
+      ${links}${selected?'<a class="st-backlog" href="#/backlog">Backlog ↗</a>':""}
+      </nav>${content}${teamDetails(older)}`;
     for(const el of root.querySelectorAll("[data-conversation]")){
       const id=el.dataset.conversation;
       const brief=data.briefs.find(b=>b.id===id);
@@ -1136,7 +1187,10 @@ function sprintWorkspace(team,requested){
       if(!root.isConnected)return;
       $("#spError").textContent="";
       if(result.selected&&requested!==result.selected){location.hash=base+"/"+result.selected;return}
-      if(body?.action==="revise"&&requested){location.hash=base;return}
+      if(body?.action==="revise"&&requested&&!result.boards.some(b=>b.id===requested)){
+        const previousBrief=data.briefs.find(b=>b.board===body.board);
+        if(previousBrief){location.hash=base+"/"+encodeURIComponent(previousBrief.id);return}
+      }
       const token=result.token;
       delete result.token;
       // The user may have started typing while the background read was in flight.
@@ -1356,7 +1410,7 @@ function sprintWorkspace(team,requested){
       note.scrollTop=0;
       return;
     }
-    if(e.target.closest("[data-choose-ready]"))chooseReady(team);
+    if(e.target.closest("[data-choose-ready]"))chooseReady(team,data.briefs);
   };
   root.addEventListener("input",e=>{
     const note=e.target;

@@ -449,8 +449,12 @@ def planning_windows(team,state):
     import build
     today=datetime.now(ZoneInfo('Europe/London')).date().isoformat()
     booked=[b for b in state['boards'] if b['team']==team]
+    pending={(b.get('sprint') or (b.get('draft') or {}).get('window') or {}).get('end')
+             for b in state.get('briefs',[]) if b['team']==team and not b.get('board')
+             and b.get('planning',{}).get('state')!='ended'}
     result=[]
     for w in windows(build.calendar_schedule({team}),team,include_past=True):
+        if w['end']>=today and w['end'] in pending:continue
         past=w['end']<today
         if not past and any(b['start']<=w['end'] and b['end']>=w['id'] for b in booked):
             continue

@@ -394,3 +394,12 @@
 .sp .decision-history{max-height:320px;overflow:auto;margin:8px 0;padding:5px 8px;font-size:13px}
 .sp .decision-history details{border-top:1px solid var(--line);padding:7px 0}
 .sp .po-decisions:has(.resolve-choice[open]){max-height:70vh}
+.sprint-tabs{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:4px 0 18px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.sprint-tabs a{display:inline-flex;align-items:baseline;gap:6px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);color:var(--mut);text-decoration:none}
+.sprint-tabs a:hover,.sprint-tabs a[aria-current]{color:var(--text);background:var(--panel2);border-color:var(--tealdim)}
+.sprint-tabs a[aria-current]{box-shadow:inset 0 -2px var(--teal)}
+.sprint-tabs span{font-size:12px;font-weight:600}
+.st-active{color:var(--teal)}.st-planning{color:var(--violet)}.st-attention{color:var(--amber)}.st-past{color:var(--mut)}
+.sprint-tabs a.st-backlog{border:none;margin-left:auto;font-size:13px}
+.sprint-extras{margin-top:20px}
+@media(max-width:600px){.sprint-tabs{gap:6px}.sprint-tabs a{padding:7px 9px}.sprint-tabs a.st-backlog{display:none}}

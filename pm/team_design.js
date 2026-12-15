@@ -1,0 +1,177 @@
+// Keep drafts in this dialog. Only an explicit approval creates a team.
+document.addEventListener("click",event=>{
+  const trigger=event.target.closest("[data-new-team],[data-team-sessions]");
+  if(trigger) designTeam(trigger.dataset.teamSessions);
+});
+function designTeam(key){
+  const dialog=document.createElement("dialog");
+  dialog.className="td-dialog";
+  dialog.setAttribute("aria-labelledby","td-title");
+  document.body.append(dialog);
+  const existing=P.teams.find(t=>t.id===key);
+  let proposal=existing?{name:existing.name,roles:existing.named.map(p=>p.role)}:null;
+  let mission=existing?.mission||"", host=null, setup, busy=false, timer, attempts=0;
+  const call=(action,body={})=>piRequest("team-design",{action,...body});
+  const find=q=>dialog.querySelector(q);
+  const button=(action,title,main=false)=>`<button type="button" class="pi-button ${main?"":"pi-secondary"}" data-do="${action}">${title}</button>`;
+  const field=(name,value,label,length)=>`<input aria-label="${label}" data-field="${name}" maxlength="${length}" value="${esc(value)}">`;
+  const show=(title,content)=>{
+    dialog.innerHTML=`<div class="td-head"><h2 id="td-title">${esc(title)}</h2>${button("close","Close")}</div>
+      <div class="td-body">${content}<div role="status" class="td-status"></div></div>`;
+  };
+  const status=message=>{if(find(".td-status"))find(".td-status").textContent=message};
+  const chart=()=>`<div class="td-chart"><strong>${strategyIcon("compass")}Product Owner</strong>
+     <div>${proposal.roles.slice(1).map((r,i)=>`<span>${strategyIcon(/test|qa|quality/i.test(r)?"shield":"users")}${esc(r)}</span>`).join("")}</div></div>`;
+  function draft(){
+    show("New team",`<div class="td-question">${strategyIcon("spark")}<strong>What should this team deliver?</strong></div>
+      ${mission?`<div class="td-user">${esc(mission)}</div>`:""}
+      ${proposal?`<div class="td-meta">${esc(proposal.source)} · ${proposal.roles.length} sessions</div>
+      <h3>${esc(proposal.name)}</h3>${chart()}`:
+      `<p class="mut">Describe the outcome, skills or constraints. I’ll suggest a team you can adjust.</p>
+      ${button("example","Try a connector team ↗")}`}
+      <div class="td-compose"><textarea aria-label="Team brief" rows="3" maxlength="1800" placeholder="${proposal?"Ask for a change, e.g. add a QA engineer…":"We need a team to…"}"></textarea>
+      ${button("suggest",proposal?"Revise ↑":"Suggest team ↑",true)}</div>
+      ${proposal?`<div class="td-actions">${button("edit","Edit team")}${button("setup","Choose where to run →",true)}</div>`:
+      `<div class="td-actions">${button("manual","Design manually")}</div>`}`);
+    find("textarea").focus();
+  }
+  function edit(){
+    show("Edit team",`<label>Team name ${field("name",proposal.name,"Team name",64)}</label>
+      <label>Mission<textarea rows="3" maxlength="1800" data-field="mission">${esc(mission)}</textarea></label>
+      <h3>Product Owner</h3>${proposal.roles.slice(1).map((r,i)=>`<div class="td-role">${field(i+1,r,"Role "+(i+1),48)}${button("remove-"+(i+1),"Remove")}</div>`).join("")}
+      <div class="td-actions">${button("add","+ Role")}${button("preview","Preview team",true)}</div>`);
+  }
+  function collect(){
+    proposal.name=find('[data-field="name"]').value.trim();
+    mission=find('[data-field="mission"]').value.trim().replace(/\s+/g," ");
+    proposal.roles=["Product Owner",...Array.from(dialog.querySelectorAll(".td-role input"),e=>e.value.trim())];
+    proposal.source="Your draft";
+  }
+  async function choose(){
+    host=null;
+    setup=await call("setup");
+    show("Where should this team run?",`<p>Choose a Claude Code account and project on this computer.</p>
+      ${setup.profiles.map((profile,i)=>button("profile-"+i,esc(profile.account+" · "+profile.workspace))).join(" ")}
+      <label>Desktop username ${field("account",setup.planner,"Account",80)}</label>
+      <label>Workspace label ${field("profile","default","Workspace label",24)}</label>
+      <details ${setup.profiles.length?"":"open"}><summary>Connect a new folder</summary>
+      <ol><li>Sign in to Claude Code under that desktop account. Use a different label for each project.</li>
+      <li><a href="/api/pi/team-host.zip" download>Download the host</a> and extract it in that account. Open Terminal in the extracted folder containing <b>pm</b>.</li>
+      <li>Run this command and choose the trusted project folder when prompted.</li></ol>
+      <code>python3 -I pm/team_host.py --planner ${esc(setup.planner)} --profile <span id="td-profile">default</span></code>
+      <p>Confirm access, leave Terminal open and check the connection here. Only grant access to a planner you trust.</p></details>
+      ${setup.managed?"":'<p class="mut">Demo mode opens terminals only. Automatic sprint dispatch requires the managed planner.</p>'}
+      <div class="td-actions">${key?"":button("back","Back")+button("later","Connect later")}${button("probe","Check connection",true)}</div>`);
+    find('[data-field="profile"]').oninput=e=>{
+      const value=e.target.value.trim();
+      find("#td-profile").textContent=/^[a-z0-9][a-z0-9-]{0,23}$/.test(value)?value:"invalid-label";
+    };
+  }
+  function review(){
+    const n=proposal.roles.length;
+    show("Review team",`<h3>${esc(proposal.name)}</h3><p>${esc(mission)}</p>${chart()}
+      ${host?`<p><strong>${esc(host.account)}</strong> · ${esc(host.workspace)}</p>
+      <p>Open ${n} Claude Code terminals, one per role. Claude usage may incur charges. Review any trust prompts in Terminal. No sprint or coding starts automatically.</p>`:
+      "<p>Save this team without launching sessions. You can connect later from Teams.</p>"}
+      <div class="td-actions">${button("setup","Back")}${button("approve",host?"Approve & open "+n+" sessions":"Approve team",true)}</div>`);
+  }
+  function openTeam(){
+    location.hash="#/teams/"+key;
+    location.reload();
+  }
+  async function check(action="status"){
+    clearTimeout(timer);
+    if(!dialog.open)return;
+    const result=await call(action,{team:key,...host});
+    if(!dialog.open)return;
+    if(result.unpaired)return choose();
+    if(result.checking){
+      status("Checking terminal identities…");
+      timer=setTimeout(()=>run("status"),800);
+      return;
+    }
+    const rows=result.rows||{};
+    const ready=Object.values(rows).filter(r=>r.verified).length;
+    const total=proposal.roles.length;
+    const complete=ready===total;
+    show("Claude sessions",`<h3>${esc(proposal.name)} · ${ready} / ${total} verified</h3>
+      ${proposal.roles.map((role,i)=>{
+        const id=i?"Member "+i:"PO", r=rows[id];
+        return `<div class="td-state"><strong>${esc(role)}</strong><span>${esc(result.failed?.includes(id)?"Launch failed":r?.status||(result.retry?"Launch incomplete":"Waiting for host"))}</span></div>`;
+      }).join("")}
+      <p>${complete?(result.managed?"Connected. Send a brief when you’re ready.":"Terminals verified. Automatic dispatch is off in demo mode."):"Check Terminal for sign-in and folder trust prompts."}</p>
+      <div class="td-actions">${button(result.retry||result.failed?.length?"launch":"status",result.retry||result.failed?.length?"Retry launch":"Check again")}${button("open","View team",true)}</div>`);
+    if(!complete&&!result.retry&&++attempts<25)timer=setTimeout(()=>run("status"),3000);
+  }
+  async function run(action){
+    if(busy)return;
+    busy=true;
+    const body=find(".td-body");
+    body.inert=true;
+    try{
+      if(action==="example"){
+        find("textarea").value="Build and test connectors so teams can work with different development tools from Progrello.";
+        find("textarea").focus();
+      }else if(action==="suggest"){
+        const text=find("textarea").value.trim().replace(/\s+/g," ");
+        if(!text)throw Error("Describe what the team should do.");
+        const next=[mission,text].filter(Boolean).join(" ");
+        status("Designing your team with local AI…");
+        const {job}=await call("suggest",{mission:next,previous:proposal});
+        while(dialog.open){
+          await new Promise(resolve=>setTimeout(resolve,800));
+          const value=await call("draft",{job});
+          if(!value.waiting){proposal=value;mission=next;draft();break}
+        }
+      }else if(action==="manual"){
+        mission=find("textarea").value;
+        proposal={name:"New team",roles:["Product Owner","Developer","QA Engineer"]};edit();
+      }else if(action==="edit")edit();
+      else if(action==="add"||action.startsWith("remove-")||action==="preview"){
+        collect();
+        if(action==="preview"){
+          if(!mission||!proposal.name||proposal.roles.some(r=>!r))throw Error("Complete the name, mission and roles.");
+          draft();
+        }else{
+          if(action==="add"&&proposal.roles.length<12)proposal.roles.push("");
+          if(action.startsWith("remove-")&&proposal.roles.length>2)proposal.roles.splice(Number(action.slice(7)),1);
+          edit();
+        }
+      }else if(action==="setup")await choose();
+      else if(action==="back")draft();
+      else if(action==="later")review();
+      else if(action==="probe"||action.startsWith("profile-")){
+        const choice=action==="probe"?{account:find('[data-field="account"]').value.trim(),
+          profile:find('[data-field="profile"]').value.trim()}:setup.profiles[Number(action.slice(8))];
+        if(!/^[a-z0-9][a-z0-9-]{0,23}$/.test(choice.profile))throw Error("Use lowercase letters, digits or hyphens for the workspace label.");
+        host=await call("probe",choice);review();
+      }else if(action==="approve"){
+        if(!key){
+          const saved=await call("approve",{...proposal,mission,launch:!!host,...host});
+          key=saved.team;
+          if(!host)return openTeam();
+          await check("status");
+        }else await check("attach");
+      }else if(action==="open")openTeam();
+      else await check(action);
+    }catch(error){
+      if(key&&!action.startsWith("profile-")&&action!=="probe"&&action!=="setup"){
+        show("Team saved",`<p>${esc(error.message)}</p><div class="td-actions">${button("status","Check again")}${button("open","View team",true)}</div>`);
+      }else status(error.message);
+    }finally{body.inert=false;busy=false}
+  }
+  dialog.onclick=e=>{
+    const a=e.target.closest("[data-do]")?.dataset.do;
+    if(a==="close")dialog.close();
+    else if(a)run(a);
+  };
+  dialog.onkeydown=e=>{
+    if(e.key==="Enter"&&!e.shiftKey&&e.target.matches(".td-compose textarea")&&!e.isComposing){
+      e.preventDefault();run("suggest");
+    }
+  };
+  dialog.onclose=()=>{clearTimeout(timer);dialog.remove();if(!existing&&key)openTeam()};
+  show("Team setup","Checking connection…");
+  dialog.showModal();
+  if(existing)run("status");else draft();
+}

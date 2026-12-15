@@ -34,7 +34,7 @@ def send(sock,obj):
 
 def request(config, job):
     with socket.socket(socket.AF_UNIX) as sock:
-        sock.settimeout(1 if job.get('operation') in ('ping','po_collect') else 260)
+        sock.settimeout(1 if job.get('operation') in ('ping','po_collect','team_probe') else 18 if job.get('operation')=='identities' else 260)
         sock.connect(config['socket'])
         verify(sock,config['uid'])
         send(sock,job)
@@ -213,7 +213,7 @@ def live_delivery(bot,job,root,timeout=220):
                 'Write just the requested JSON response object to '+str(reply)+'. No message back to the relay.')
         if job.get('kind')=='po_link' and is_role_request:
             import shlex
-            command='/usr/bin/python3 -I '+shlex.quote(str(Path(__file__).resolve()))+' post '+ ' '.join(shlex.quote(x) for x in (job['team'],role,job['board']))
+            command='/usr/bin/python3 -I '+shlex.quote(str(bot.get('post_helper') or Path(__file__).resolve()))+' post '+ ' '.join(shlex.quote(x) for x in (job['team'],role,job['board']))
             notice=('Progrello two-way channel for your existing PO terminal. Display this instruction here. '
                     'For this sprint proactively report material changes, blockers, questions and decisions as they occur using this exact local command: '+command+
                     ' followed by update, blocker, question or decision and a single safely quoted short plain text argument. Use status alone for receipts. '
@@ -288,8 +288,11 @@ def live_delivery(bot,job,root,timeout=220):
 
 def handle(cfg,job):
     import time
-    team=cfg['teams'][job['team']]
     mode=job.get('operation','estimate')
+    if cfg.get('host') and mode in ('team_probe','team_create'):
+        import team_host
+        return team_host.provision(cfg,job)
+    team=cfg['teams'][job['team']]
     if mode=='identities':return bindings(cfg,job['team'])
     if mode=='ping':
         return {'ok':True,'readiness':True,'delivery':True,'live_terminal':LIVE_TERMINALS,'relay_version':5,'po_outbox':LIVE_TERMINALS,'local_work':LIVE_TERMINALS,'terminal_status':{n:LIVE_STATUS.get((job['team'],n)) for n in team},'a2a':'0.3.0','parallel':True}
@@ -519,7 +522,7 @@ def serve(cfg):
         path.chmod(0o666)
         server.listen(4)
         print('Ready for on-demand estimates. Keep this window open.',flush=True)
-        root=Path(__file__).resolve().parent/'receipts'
+        root=Path(cfg.get('host',{}).get('root',Path(__file__).resolve().parent))/'receipts'
         root.mkdir(mode=0o700,exist_ok=True)
         if root.is_symlink() or root.stat().st_uid!=os.getuid() or root.stat().st_mode & 0o077:
             raise PermissionError('Unsafe receipt directory')

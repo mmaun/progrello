@@ -32,6 +32,12 @@ python3 -I start.py
 
 Press **Ctrl+C** to stop. Restart with the same command. If the browser doesn't open, add `--no-open` and open the private link printed in your terminal. Keep the terminal open while using the app. Each start selects a free loopback port. Use `--port 8765` to request a fixed port.
 
+## Design a team
+
+Open **Teams → New team**. Describe the outcome, review the proposed roles and ask for changes or edit the chart. For local AI suggestions, start Ollama with the `qwen2.5:7b` model installed. You can also build a team manually.
+
+**Connect later** saves the roster without opening any terminals. To open one Claude Code session per role, follow the [terminal host setup](OPERATIONS.md#team-designer). This optional step requires a trusted project, a signed-in desktop account and explicit approval. The demo leaves automated sprint delivery off.
+
 ## What you can explore
 
 | Area | What to try |

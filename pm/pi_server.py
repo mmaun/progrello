@@ -17,6 +17,7 @@ import webbrowser
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 import build
+import team_design
 import pi_planning as pi
 import pi_checkin as checkins
 import ceremony_runner
@@ -33,6 +34,7 @@ class PlannerServer(HTTPServer):
     """Run the scheduler on the same thread as inbox writes."""
 
     def service_actions(self):
+        team_design.finish(self, DATA)
         if self.dispatcher and self.dispatcher.has_reply():
             self.next_tick = 0
         if not self.scheduler_enabled or monotonic() < self.next_tick:
@@ -42,7 +44,7 @@ class PlannerServer(HTTPServer):
 
     def tick(self):
         try:
-            portfolio = json.loads((DATA / "portfolio.json").read_text(encoding="utf-8"))
+            portfolio = team_design.merge(DATA, json.loads((DATA / "portfolio.json").read_text(encoding="utf-8")))
             calendar = build.calendar_schedule({team["id"] for team in portfolio["teams"]})
             runs = pi.read_runs(DATA)
             clock = datetime.now(ZoneInfo("Europe/London"))
@@ -113,7 +115,7 @@ class Handler(BaseHTTPRequestHandler):
         return body
 
     def portfolio(self):
-        return json.loads((DATA / "portfolio.json").read_text(encoding="utf-8"))
+        return team_design.merge(DATA, json.loads((DATA / "portfolio.json").read_text(encoding="utf-8")))
 
     def sprint_mailbox(self,team,owner,body,runs):
         portfolio = self.portfolio()
@@ -135,6 +137,8 @@ class Handler(BaseHTTPRequestHandler):
             if not self.founder():
                 return self.deliver(403, b"Open the dashboard from the local PI Planning launcher.", "text/plain")
             html = (BASE.parent / "dashboard" / "index.html").read_bytes()
+            teams = [v["team"] for v in team_design.designs(DATA).values()]
+            html = html.replace(b"/*__TEAM_LIST__*/[]", json.dumps(teams).replace("<",r"\u003c").encode())
             return self.deliver(200, html, "text/html; charset=utf-8")
         if not url.path.startswith("/api/pi/"):
             return self.reply(404, {"error": "Page unavailable."})
@@ -146,6 +150,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(403, {"error": "A local inbox token is required."})
         elif not self.founder() or (write and self.headers.get("Origin") != self.server.url):
             return self.reply(403, {"error": "Open the dashboard with the local PI Planning launcher."})
+
+        if url.path == "/api/pi/team-host.zip" and not write:
+            import io, zipfile
+            bundle = io.BytesIO()
+            with zipfile.ZipFile(bundle,"w",zipfile.ZIP_DEFLATED) as archive:
+                for filename in ("team_host.py","estimate_worker.py"):
+                    archive.write(BASE / filename, "progrello-host/pm/" + filename)
+                if (BASE.parent / "LICENSE").is_file():
+                    archive.write(BASE.parent / "LICENSE","progrello-host/LICENSE")
+            return self.deliver(200,bundle.getvalue(),"application/zip",
+                                [("Content-Disposition","attachment; filename=progrello-host.zip")])
+
+        if url.path == "/api/pi/team-design" and write:
+            return self.reply(200,team_design.api(self.server,DATA,self.portfolio(),self.request_data()))
 
         if url.path == "/api/pi/authority":
             import authority
@@ -325,7 +343,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle_request(self, write):
         try:
             self.dispatch(write)
-            if write:
+            if write and self.path != "/api/pi/team-design":
                 self.server.next_tick = 0
         except (ValueError, TypeError, KeyError, AttributeError) as error:
             self.reply(400, {"error": str(error) if isinstance(error, ValueError) else "The request fields are incomplete."})

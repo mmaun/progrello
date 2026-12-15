@@ -1,0 +1,104 @@
+import json
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import team_design as design
+import team_host as host
+import estimate_worker as worker
+import po_monitor
+import sprints
+
+
+class TeamDesignTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        pool = ThreadPoolExecutor(1)
+        self.addCleanup(pool.shutdown)
+        self.server = SimpleNamespace(dispatcher=None,prompt_worker=pool)
+        self.data = dict(teams=[],epics=[],features=[],strategy=dict(vision={}))
+        design.pi.save_json(self.root,"portfolio.json",self.data)
+        self.cfg = dict(host=dict(root=str(self.root),id="test",cwd="/project",cli="claude"),
+                        teams={},designs={})
+        self.spec = dict(roles=["Product Owner","QA","QA"],mission="Test local software",name="Quality")
+        self.job = dict(team="team-0123456789abcdef",operation="team_create",host="test",**self.spec)
+
+    def api(self,action,**body):
+        return design.api(self.server,self.root,design.merge(self.root,self.data),dict(action=action,**body))
+
+    def test_offline_and_manual(self):
+        with patch.object(design.HTTPConnection,"request",side_effect=OSError):
+            draft=self.api("suggest",mission=self.spec["mission"])
+            self.server.team_draft[1].result()
+            self.assertIn("unavailable",self.api("draft",**draft)["source"])
+        self.assertFalse(design.designs(self.root))
+        with patch.object(worker,"request") as request:
+            answer=self.api("approve",**self.spec)
+            self.assertFalse(answer["launch"])
+            self.assertTrue(self.api("status",team=answer["team"])["unpaired"])
+            request.assert_not_called()
+        self.assertEqual(len(design.merge(self.root,self.data)["teams"]),1)
+        with self.assertRaises(ValueError):
+            self.api("approve",**self.spec)
+
+    def test_changed_host_and_missing_po(self):
+        with self.assertRaises(ValueError):
+            self.api("approve",**dict(self.spec,roles=["Developer","QA"]))
+        with patch.object(design,"probe",return_value=dict(host="new")):
+            with self.assertRaises(ValueError):
+                self.api("approve",launch=True,account="user",host="old",**self.spec)
+        self.assertFalse(design.designs(self.root))
+
+    def test_duplicate_delivery_after_restart(self):
+        with patch.object(host,"launch") as launch:
+            response=worker.handle(self.cfg,self.job)
+            self.assertEqual(len(set(response["peers"].values())),3)
+            saved=json.loads((self.root/"connections.json").read_text())
+            self.assertEqual(response,worker.handle(saved,self.job))
+            with self.assertRaises(ValueError):
+                worker.handle(saved,dict(self.job,name="Different"))
+            self.assertEqual(launch.call_count,3)
+            self.assertEqual(len({call.args[0]["session"] for call in launch.call_args_list}),3)
+
+    def test_partial_launch(self):
+        with patch.object(host,"launch",side_effect=[None,OSError(),None,None]) as launch:
+            self.assertEqual(worker.handle(self.cfg,self.job)["failed"],["Member 1"])
+            self.assertEqual(worker.handle(self.cfg,self.job)["failed"],[])
+            self.assertEqual(launch.call_count,4)
+
+    def test_managed_enrolment_and_routing(self):
+        service=dict(agents={"existing":{"intact":True}})
+        self.server.dispatcher=SimpleNamespace(service=service)
+        info=dict(profile="default",account="local",workspace="/project",host="test",target=dict(uid=12,socket="/temp"))
+        with patch.object(po_monitor,"PRIVATE",self.root),patch.object(design,"probe",return_value=info), \
+             patch.object(host,"launch") as launch,patch.object(worker,"request",side_effect=lambda _,job:worker.handle(self.cfg,job)):
+            key=self.api("approve",launch=True,**info,**self.spec)["team"]
+            self.server.team_jobs[key].result()
+            design.finish(self.server,self.root)
+            self.assertEqual(launch.call_count,3)
+            self.assertTrue(service["agents"]["existing"]["intact"])
+            self.assertEqual(len(service["agents"][key]["engineering"]["members"]),2)
+            run=design.pi.read_runs(self.root)
+            self.assertEqual(run[0]["stage"],"briefing")
+            team=design.designs(self.root)[key]["team"]
+            self.assertEqual(sprints.route(team,run,{"owners":{}})["name"],"PO")
+            with patch.object(worker.Claude,"discover",return_value=[]):
+                self.api("status",team=key)
+                self.server.team_checks[key].result()
+                self.assertFalse(self.api("status",team=key)["rows"]["PO"]["verified"])
+
+    def test_launch_arguments(self):
+        with patch.object(host.sys,"platform","darwin"),patch.object(host.subprocess,"run") as run:
+            worker.handle(self.cfg,dict(self.job,mission="$(echo untrusted)"))
+            self.assertEqual(run.call_count,3)
+            for file in self.root.glob("*.command"):
+                self.assertNotIn("untrusted",file.read_text())
+                self.assertIn("--session-id",file.read_text())
+                self.assertNotIn("--dangerously",file.read_text())

@@ -83,6 +83,7 @@
 <script>
 const D=/*__DATA__*/null;
 const P=D.p, M=D.meta||{};
+for(const added of /*__TEAM_LIST__*/[]) if(!P.teams.some(t=>t.id===added.id)) P.teams.push(added);
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const by=(arr,k)=>Object.fromEntries(arr.map(x=>[x[k],x]));
@@ -1003,7 +1004,8 @@ function teamEpicLinks(ids){
 
 function teams(selectedId,section){
   const all=P.teams||[];
-  if(!all.length) return '<h1>Teams</h1><p class="sub">No programme teams available.</p>';
+  const create=PI_LOCAL?'<button class="pi-button" data-new-team>＋ New team</button>':"";
+  if(!all.length) return '<h1>Teams</h1>'+create;
   if(selectedId==="pi-planning") return teamSharedPlanning();
   const team=all.find(t=>t.id===selectedId)||all[0];
   const checkRun=teamRuns(team).findLast(r=>r.checkins?.some(c=>!c.report))||teamRuns(team).at(-1);
@@ -1011,9 +1013,10 @@ function teams(selectedId,section){
   const settings=section==="ceremonies";
   return `<div class="section-title team-dashboard-header"><h1>${esc(team.name)}</h1>
     <div class="row">${PI_LOCAL?`<button type="button" class="pi-button pi-secondary" data-pi-refresh>Refresh</button>`:""}
-      ${routeLink("teams","pi-planning","PI Planning","pi-button pi-secondary")}</div></div>
+      ${routeLink("teams","pi-planning","PI Planning","pi-button pi-secondary")}${create}</div></div>
     <div class="team-switch" role="group" aria-label="Choose a team">${all.map(t=>
       `<a href="${routeHref("teams",t.id)}"${t===team?' aria-current="true"':""}>${esc(t.name)}</a>`).join("")}</div>
+    ${team.designed?'<div class="row td-summary"><span>'+esc(team.mission)+'</span>'+(PI_LOCAL?'<button class="pi-button pi-secondary" data-team-sessions="'+esc(team.id)+'">Claude sessions</button>':'')+'</div>':''}
     <div class="panel" data-po-health="${esc(team.id)}"></div>
     ${settings?`<p>${routeLink("teams",team.id,"← Team dashboard")}</p><div class="team-settings-page">${teamCeremonySettings(team)}</div>`:
       `<div class="team-executive-grid">${teamHierarchy(team)}${teamPerformance(team,signals.latest)}${teamAttention(signals)}</div>
@@ -1766,6 +1769,7 @@ async function generateCeremonyPrompt(form){
 
 /* ---------- router ---------- */
 /*__SPRINT_JS__*/
+/*__TEAM_JS__*/
 /*__AUTHORITY_JS__*/
 const pages={sprints,overview,strategy,streams,teams,backlog,roadmap,calendar,flow,risks,settings};
 const detailsPages={epic:epicPage,capability:capabilityPage,feature:featPage,story:storyPage,task:taskPage,stream:streamProfile};

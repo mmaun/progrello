@@ -110,12 +110,12 @@ function designTeam(key){
     const named=proposal.roles.map((role,i)=>({name:i?"Member "+i:"PO",role}));
     const {member}=teamLabels({designed:true,named});
     const complete=ready===total;
-    show("Claude sessions",`<h3>${esc(proposal.name)} · ${ready} / ${total} verified</h3>
+    show("Claude sessions",`<h3>${esc(proposal.name)} · ${ready} / ${total} paired</h3>
       ${proposal.roles.map((role,i)=>{
         const id=named[i].name, r=rows[id];
-        return `<div class="td-state"><strong>${member(id)}</strong><span>${esc(result.failed?.includes(id)?"Launch failed":r?.status||(result.retry?"Launch incomplete":"Waiting for host"))}</span></div>`;
+        return `<div class="td-state"><strong>${member(id)}</strong><span>${esc(result.failed?.includes(id)?"Launch failed":r?.exchange?.state||r?.status||(result.retry?"Launch incomplete":"Waiting for host"))}</span></div>`;
       }).join("")}
-      <p>${complete?(result.managed?"Connected. Send a brief when you’re ready.":"Terminals verified. Automatic dispatch is off in demo mode."):"Check Terminal for sign-in and folder trust prompts."}</p>
+      <p>${complete?(result.managed?"Pairing complete. Check mailbox results in Agent connections.":"Terminals verified. Automatic dispatch is off in demo mode."):"Check Terminal for sign-in and folder trust prompts."}</p>
       <div class="td-actions">${result.guided&&Object.values(rows).some(r=>r.status==="Terminal not open")?button("ask-reopen","Open missing tabs"):""}${button(result.retry||result.failed?.length?"launch":"status",result.retry||result.failed?.length?"Retry launch":"Check again")}${button("open","View team",true)}</div>`);
     if(!complete&&!result.retry&&++attempts<25)timer=setTimeout(()=>run("status"),3000);
   }

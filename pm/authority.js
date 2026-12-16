@@ -24,7 +24,7 @@ async function authorityEditor(q){
 
     const team=d.scope==="team",label=team?"this team":"this sprint";
     const policy=d.policy,active=policy&&!policy.paused,changes=changed();
-    const status=policy?.revoked?"Revoked":d.team_paused||policy?.paused?"Paused":!team&&!d.active?"Inactive":changes.length?"Draft":active?"Active":d.inherited?"Team policy":"Proposed";
+    const status=d.coordination?"Read-only":policy?.revoked?"Revoked":d.team_paused||policy?.paused?"Paused":!team&&!d.active?"Inactive":changes.length?"Draft":active?"Active":d.inherited?"Team policy":"Proposed";
     const editable=team||(d.team_confirmed&&!d.team_paused&&d.active);
     const restoring=review==="inherit";
     const choice=d.catalogue.find(c=>c.key===selected);
@@ -56,7 +56,10 @@ async function authorityEditor(q){
     root.innerHTML=`${team?`<div class="team-switch">${P.teams.map(t=>`<a href="${href(t.id)}" ${d.team===t.id?'aria-current="true"':""}>${esc(t.name)}</a>`).join("")}</div>`:
       `<div class="da-row"><a href="${sprintBack}">← Sprint settings</a><a href="${href(d.team)}">Team policy ↗</a></div><h1>${esc(d.board_name)} · Delegated Authority</h1>`}
       <div class="da-row da-scope"><strong>${team?"Standing team policy":d.team_confirmed?"Inherited from "+esc(teamName)+(policy?" · Sprint limits":""):"No standing team policy"}</strong><span class="da-status">${status}</span></div>
-      ${!team&&!d.team_confirmed?`<section class="da-main"><h2>Set up team authority first</h2><p>Confirm the standing permissions for ${esc(teamName)}. This sprint will inherit them automatically.</p><a href="${href(d.team)}">Review team recommendations ↗</a></section>`:""}
+      ${!team&&d.active&&!d.team_confirmed&&!policy&&!d.team_paused?`<section class="da-main"><h2>Read-only coordination</h2>
+      <p>For this sprint, let the Programme Manager ask verified members for status and reviewer availability and report back to the PO. No changes or release permissions.</p>
+      ${d.coordination?btn("disable_coordination","Stop coordination"):btn("enable_coordination","Allow for this sprint")}</section>`:""}
+      ${!team&&!d.team_confirmed&&!d.coordination?`<section class="da-main"><h2>Standing permissions</h2><p>Confirm the standing permissions for ${esc(teamName)}. This sprint will inherit them automatically.</p><a href="${href(d.team)}">Review team recommendations ↗</a></section>`:""}
       ${d.pending.length?`<section class="da-check"><h3>Needs your decision · ${d.pending.length}</h3>${d.pending.map(r=>`<p>${member(r.member)} · ${esc(r.action)}</p><p>${display(r.note)}</p><div class="da-tags">${btn("once:"+r.id,"Approve once")}${btn("decline:"+r.id,"Decline")}${btn("pick:"+r.key,"Change rule")}</div>`).join("")}</section>`:""}
       ${team||d.team_confirmed||policy?`<section class="da-main"><h2>${team?heading:changes.length?"Review sprint limits":limits.length?"Limits for this sprint":"Using team permissions"}</h2>
       <p class="mut">${!policy&&!d.inherited?"No new access granted. ":""}${esc(until)}${d.inherited?" You can only tighten permissions here.":""}</p>
@@ -93,9 +96,9 @@ async function authorityEditor(q){
     busy=true;note="";
     try{
       if((act==="review"||act==="commit"&&review==="confirm")&&draftText.trim())throw Error("Preview or clear your typed change before confirming.");
-      if(act==="commit"||["once","decline","pause"].includes(act)){
+      if(act==="commit"||["once","decline","pause","enable_coordination","disable_coordination"].includes(act)){
         const action=act==="commit"?review:act;
-        reset(await api(action,{request:key}));note="Saved · "+names[action];
+        reset(await api(action,{request:key}));note="Saved · "+(names[action]||"Read-only coordination updated");
       }else{
         review=({review:"confirm",resume:"resume",revoke:"revoke",inherit:"inherit"})[act]||"";
         if(act==="pick")selected=selected===key?"":key;

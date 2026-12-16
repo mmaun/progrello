@@ -125,3 +125,18 @@ class Authority(unittest.TestCase):
         self.assertTrue(future['inherited'])
         self.assertEqual(future['rules']['inspect'],'deny')
         self.assertEqual(future['rules']['route'],'allow')
+
+    def test_coordination_only(self):
+        self.b['execution'].update(channel=dict(id='c',reference='po',received='m'),
+            consults={'001':dict(information_for='m',recipient_ref='reference',managed=True)})
+        self.event.update(kind='peer_review')
+        a.pi.save_json(self.data,sprints.FILE,dict(boards=[self.b]))
+        self.assertTrue(self.gate())
+        d=self.change('enable_coordination')
+        self.assertTrue(d['coordination'])
+        self.assertIsNone(self.gate())
+        self.assertEqual(a.policies(a.load(self.data),'blue','B'),(None,None))
+        self.assertEqual(a.manager_policies(a.load(self.data),dict(self.b,id='next')),(None,None))
+        self.assertTrue(a.gate(self.data,self.b,self.event,self.payload,'other'))
+        self.change('disable_coordination')
+        self.assertTrue(self.gate())

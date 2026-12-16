@@ -64,3 +64,42 @@ active.cycles.a.issues.Dev="Recent draft activity";
 assert.equal(ctx.sprintActivity(team,day)[0].label,"Working");
 active.cycles.a.results.A={};
 assert.equal(ctx.sprintActivity(team,day)[0].label,"PO review");
+const direct={...team,stories:[{id:"A",title:"Local test",owner:"Dev",status:"In progress"}],
+  execution:{autonomy:{...active,reported_work:{A:"source"}}}};
+assert.equal(ctx.sprintActivity(direct,day)[0].tone,"reported");
+const question=vm.runInNewContext('sprintProgressQuestion',ctx);
+const pendingBoard={execution:{messages:{first:{note:question,issues:{}}}}};
+const first=pendingBoard.execution.messages.first;
+assert.equal(ctx.progressPending(pendingBoard),true);
+assert.equal(ctx.progressPending({execution:{messages:{}}}),false);
+first.issues.PO="Retry scheduled";
+assert.equal(ctx.progressPending(pendingBoard),true);
+first.issues.PO="Retries exhausted";
+assert.equal(ctx.progressPending(pendingBoard),false);
+first.issues={};
+first.reply="Reviewed";
+assert.equal(ctx.progressPending(pendingBoard),false);
+const advice={at,summary:"Missing receipt",next:"Check delivery",kind:"incident"};
+const advisory={execution:{inbound:{m:{at,text:"No handover",kind:"blocker"}}},
+  manager_advice:{m:advice},decision_cards:[{id:"m",advice,routine:true}]};
+const triage=ctx.sprintFeed(advisory,null);
+assert(triage.some(m=>m.who==="PO"&&m.text==="No handover"));
+assert(triage.some(m=>m.who==="Progrello"&&m.text==="Missing receipt"));
+assert.equal(ctx.managerReviews(advisory).length,0);
+assert.equal(ctx.managerReviews({...advisory,decision_cards:[],manager_advice:{m:{...advice,kind:"decision"}}}).length,1);
+const rerun=ctx.founderContext({kind:"message",title:"PO",text:"Founder requests a dev test",confirmation:{scope:"Synthetic data only"}});
+assert.equal(rerun.title,"Approve development rehearsal");
+assert.equal(rerun.context,"Synthetic data only");
+assert.equal(ctx.founderContext({kind:"plan",title:"PO",text:"Founder: push the reviewed fix?"}).title,"Review the requested push");
+assert.equal(ctx.founderContext({kind:"history",title:"PO",text:"Founder go needed: rerun the invoice dev rehearsal from #42 head abcd123."}).title,"Development rehearsal");
+{
+  const req={note:"Compare dependencies",at,dependency_to:"other",peer_name:"Design"};
+  const feed=()=>ctx.sprintFeed({...b,execution:{messages:{x:req}}},null);
+  assert(feed().some(r=>r.text==="Waiting for Design PO…"));
+  Object.assign(req,{peer_at:at,peer_reply:"Design is available",reply:"No dependency",answered:at});
+  assert(feed().some(r=>r.who==="Design PO"&&r.text==="Design is available"));
+  assert(feed().some(r=>r.who==="PO"&&r.text==="No dependency"));
+}
+const local=ctx.sprintFeed({...b,execution:{messages:{lookup:{note:"Check decision",at,answered:at,local_lookup:true,reply:"Simulated"}}}});
+assert(local.some(m=>m.kind==="Decision history"&&m.who==="Progrello"));
+assert(!local.some(m=>m.who==="PO"));

@@ -150,9 +150,14 @@ def context(b):
     for mid,m in list(x.get('inbound',{}).items())[-8:]:
         entry=dict(at=m['at'],kind=m['kind'],text=m['text'])
         decision=x.get('decision_register',{}).get(mid)
-        if decision:entry.update(decision_reference=decision['ref'],recorded_outcome=decision['state'])
+        if decision:
+            import followup
+            entry.update(decision_reference=decision['ref'],recorded_outcome=decision['state'],
+                         record=followup.receipt(decision))
+        answer=x.get('manager_cases',{}).get(mid,{}).get('answer')
+        if answer:entry['manager_answer']=answer
         route=x.get('handoffs',{}).get(mid)
-        if route:entry['handoff']={k:route[k] for k in ('recipient','summary','answered','hold','restricted') if k in route}
+        if route:entry['handoff']={k:route[k] for k in ('recipient','summary','answered','hold','restricted','filtered','decision_state','stage','issues','blocked_at','partial_receipt','message') if k in route}
         result.append(entry)
     return result
 
@@ -160,13 +165,18 @@ def context(b):
 def reminder(b,target,assigned,reference):
     ch=b['execution'].get('channel',{})
     if ch.get('role')!=assigned or ch.get('reference')!=reference:return ''
+    correction=(' A PO outbox receipt means Progrello received the request only. Check the named recipient acknowledgement separately. '
+                'Treat filtered handoffs as status questions only. Never treat a decision receipt as permission to execute. '
+                'For a verified status correction use kind update and exactly: Board correction, <story ID>: '
+                '<one sentence of evidence> Status: In progress, not Blocked. Use the actual new and old states. '
+                'New state must be In progress, In review or Blocked. Never report an approval as work done.')
     if not ch.get('report_session'):
-        return (' For later direct founder requests use the paired PO outbox as previously instructed if permitted. '
+        return (correction+' For later direct founder requests use the paired PO outbox as previously instructed if permitted. '
                 'Use status to check the message ID was received before claiming delivery.')
     import terminal_reports
     try:path=terminal_reports.receipt_path(target,b,ch)
     except (OSError,KeyError,ValueError,TypeError):return ''
-    return (' Standing PO instruction for this sprint through '+b['end']+
+    return (correction+' Standing PO instruction for this sprint through '+b['end']+
             '. Even outside a request, whenever the founder asks to relay something, a decision is made or a material '
             'blocker changes, display a standalone plain terminal line PROGRELLO-'+ch['id']+
             ' update <one concise sprint update>. Use question, blocker or decision as appropriate. No shell or open request needed. '
@@ -177,6 +187,22 @@ def reminder(b,target,assigned,reference):
 
 def recover(b,ch,now):
     p=ch.get('pending')
+    if p and p.get('job'):
+        # A paired PO may quote the receipt in its reply instead of reposting the report.
+        r=b['execution'].get('messages',{}).get(p['job'],{})
+        if r.get('channel_sync')==ch['id'] and r.get('token')==p['token'] and r.get('answered'):
+            ids=set(re.findall(r'\b[a-f0-9]{24}\b',r.get('reply','')))
+            if len(ids)==1 and re.search(r'(?i)\b(received|acknowledged|receipt)\b',r['reply']):
+                mid=ids.pop()
+                m=b['execution'].get('inbound',{}).get(mid,{})
+                if (m.get('channel')==ch['id'] and m.get('reference')==ch.get('reference') and m.get('received')
+                        and p['at']<=datetime.fromisoformat(m['at']).timestamp()<=p['sent']
+                        and m['received']<=r['answered']):
+                    ch['recovered']=mid
+                    ch.pop('pending')
+                    ch.setdefault('reconciled_intents',{})[p['token']]=mid
+                    if ch.get('queued_intents'):ch['pending']=ch['queued_intents'].pop(0)
+                    return
     if p and p.get('failed') and ch.get('queued_intents'):
         ch['pending']=p=ch['queued_intents'].pop(0)
     if not p or now-p['at']<45 or p.get('failed'):return

@@ -48,6 +48,17 @@ def effective(parent,own):
     # Older, fully specified sprint policies remain conservative limits.
     return combine(baseline,{**DEFAULT,**own['rules']})
 
+def manager_policies(store,b):
+    parent,own=policies(store,b['team'],b['id'])
+    if parent or own:return parent,own
+    grant=store.get('coordination',{}).get(scope_id(b['team'],b['id']))
+    ch=b.get('execution',{}).get('channel',{})
+    if (grant and active(b) and grant.get('channel')==ch.get('id') and grant.get('po')==ch.get('reference')
+            and grant.get('end')==b.get('end')):
+        return None,grant
+    return None,None
+
+
 def description(store,team,b):
     parent,own=policies(store,team,b['id'])
     if not active(b):return 'Sprint inactive'
@@ -55,6 +66,7 @@ def description(store,team,b):
     if parent and parent.get('paused'):return 'Team authority paused'
     if own and own.get('paused'):return 'Paused for this sprint'
     if own:return 'Sprint limits applied' if parent else 'Existing sprint policy'
+    if not parent and manager_policies(store,b)[1]:return 'Read-only coordination for this sprint'
     return 'Inherited from team settings' if parent else 'Team policy not confirmed'
 
 def validate(rules,parent=None):
@@ -130,7 +142,8 @@ def edit(text,rules,parent):
 
 def revision(store,team,b):
     parent,own=policies(store,team,b.get('id'))
-    return digest([today(),parent,own,b.get('holds'),b.get('id'),b.get('start'),b.get('end'),b.get('phase'),b.get('approvals'),
+    grant=store.get('coordination',{}).get(scope_id(team,b.get('id')))
+    return digest([today(),parent,own,*([grant] if grant else []),b.get('holds'),b.get('id'),b.get('start'),b.get('end'),b.get('phase'),b.get('approvals'),
                    [(s.get('id'),s.get('owner'),s.get('status')) for s in b.get('stories',[])]])
 
 def active(b):
@@ -176,7 +189,17 @@ def api(data,portfolio,body):
             rules=validate(body['rules'],floor)
             if action=='edit':rules=edit(body['text'],rules,floor)
         if action in ('preview','edit'):return dict(rules=rules,simulation=preview(events,rules))
-        if action=='confirm':
+        if action in ('enable_coordination','disable_coordination'):
+            if is_team or not active(b) or parent or own:raise ValueError('Use the existing team policy.')
+            grants=store.setdefault('coordination',{})
+            if action=='disable_coordination':grants.pop(key,None)
+            else:
+                ch=b.get('execution',{}).get('channel',{})
+                if not ch.get('id') or not ch.get('reference') or not ch.get('received'):
+                    raise ValueError('Pair the sprint PO first.')
+                grants[key]=dict(channel=ch['id'],po=ch['reference'],end=b['end'],at=pi.now(),paused=False,
+                                 rules=dict(DEFAULT,inspect='deny',implement='deny'))
+        elif action=='confirm':
             if body.get('scope')!=scope:raise ValueError('Select a delegation scope.')
             if scope=='sprint' and not active(b):raise ValueError('Only active sprints can delegate work.')
             if not is_team:
@@ -211,7 +234,8 @@ def api(data,portfolio,body):
     pending=[] if is_team else [r for r in requests if r['status']=='ask' and r['revision']==rev and active(b)]
     repeated=[k for k in DEFAULT if rules[k]=='ask' and k not in FIXED and
               len([r for r in requests if r['key']==k and r['status']=='once'])>=2 and floor[k]!='ask']
-    return dict(repeated=repeated,team=team,board=bid,scope=scope,board_name=b.get('name'),team_confirmed=bool(parent and not parent.get('revoked')),
+    return dict(coordination=bool(not is_team and not parent and not own and manager_policies(store,b)[1]),
+                repeated=repeated,team=team,board=bid,scope=scope,board_name=b.get('name'),team_confirmed=bool(parent and not parent.get('revoked')),
         active=bool(active(b)),end=b.get('end'),revision=rev,policy=current,inherited=bool(scope=='sprint' and parent),
         team_paused=bool(parent and parent['paused']),rules=rules,floor=floor,proposal=proposal,
         catalogue=[dict(key=k,title=v[0],why=v[1],condition=v[2],fixed=k in FIXED,evidence=reasons.get(k)) for k,v in RULES.items()],
@@ -224,6 +248,9 @@ def gate(data,b,event,payload,reference):
     parent,own=policies(store,team,b['id'])
     cycle=b.get('execution',{}).get('autonomy',{}).get('cycles',{}).get(event.get('version'),{}) if event['kind']=='local_work' else {}
     review=b['execution']['reviews'][cycle['request']] if cycle.get('request') else None
+    if event['kind']=='peer_review' and b['execution'].get('consults',{}).get(event.get('version'),{}).get('managed'):
+        parent,own=manager_policies(store,b)
+        if not (parent or own):return 'Read-only coordination permission required'
     if not (parent or own) and not review:return None
     if review and review['automatic'] and not parent and not cycle.get('po_mapping'):return 'Team authority unavailable'
     if any(p and p['paused'] for p in (parent,own)):return 'Delegated authority paused'
@@ -249,6 +276,11 @@ def gate(data,b,event,payload,reference):
             return 'PO verification required'
     if key=='check' and (not payload.get('stories') or any(s.get('owner')!=member for s in payload['stories'])):
         return 'Check story ownership'
+    if kind=='peer_review':
+        lookup=b['execution'].get('consults',{}).get(event.get('version'),{})
+        if lookup.get('information_for') and (lookup['recipient_ref']!=reference or not parent and not own
+                or rules['check']!='allow' or rules['route']!='allow'):
+            return 'Check lookup recipient and authority'
     if key=='route' and (payload.get('read_only') is not True or payload.get('release') is not False):
         return 'Read-only routing required'
     rev=revision(store,team,b)

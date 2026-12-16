@@ -70,6 +70,8 @@ def api(dispatch,portfolio,runs,state,body):
     events=list(monitor.session_jobs(team,runs,state,dispatch.service.get('since','')))
     jobs={monitor.event_id(e):e for e in events if e['kind'] in ('estimate','route','consolidate','brief','definitions','verify','readiness','availability','support','staffing','delivery','assignment_check','handoff','recap','sprint_chat','auto_plan','auto_review','local_work','po_route','route_notice','po_link')}
     action=body.get('action')
+    finish_links(dispatch)
+    if action=='discover':check_links(dispatch,key,force=True)
     probes=dispatch.probes
     probe=probes.get(key)
     if probe and probe.done():
@@ -104,6 +106,10 @@ def api(dispatch,portfolio,runs,state,body):
             target['paused']=action=='pause'
         pi.save_json(monitor.PRIVATE,'service.json',dispatch.service)
         audit(dispatch,key,name,action,dict(kind='settings'))
+        if action in ('pause','enable'):
+            dispatch.links.pop((key,name),None)
+            dispatch.link_due.pop((key,name),None)
+        if action=='enable':check_links(dispatch,key)
     elif action=='retry':
         eid=body.get('job')
         sprints.require(eid in jobs and dispatch.records.get(eid,{}).get('failure') and
@@ -116,17 +122,17 @@ def api(dispatch,portfolio,runs,state,body):
         raise ValueError('Unknown connection action.')
     if action:
         pi.save_json(monitor.PRIVATE,'delivery.json',dispatch.records)
-    health=dispatch.health.get(key,{})
+    directory=dispatch.health.get(key,{})
     items=[]
     for p in run.get('people',[]):
         name=p['name']
         po=p['role']=='Product Owner'
         target=agent.get('po_terminal',{}) if po else members.get(name,{})
-        item=health.get('found',{}).get(name,{})
+        item=directory.get('found',{}).get(name,{})
         link='Not paired' if not target else item.get('link','Check required')
         if target.get('socket') and not Path(target['socket']).is_socket():
             link='Connector unavailable'
-        items.append(dict(name=name,reference=item.get('reference'),verified=item.get('verified',False),candidate=candidates.get(name,{}).get('token'),role=p['role'],provider=item.get('provider',target.get('provider','claude' if target else '—')),
+        items.append(dict(name=name,exchange=health(dispatch,key,name),reference=item.get('reference'),verified=item.get('verified',False),candidate=candidates.get(name,{}).get('token'),role=p['role'],provider=item.get('provider',target.get('provider','claude' if target else '—')),
             link=link,activity=item.get('activity','Unknown') if link!='Connector unavailable' else 'Unknown',
             last=p.get('last_read'),enabled=name in members,paused=target.get('paused',False),
             limit=target.get('daily_limit',settings.get('policy',{}).get('hours_per_day',24))))
@@ -153,5 +159,148 @@ def api(dispatch,portfolio,runs,state,body):
             details[brief['id']]=dict(draft=draft.get('note'),goal=draft.get('goal'),received=brief.get('received'),
                                      waiting=brief.get('waiting'),checked=brief.get('followed_up') or brief.get('received'),
                                      replies=conversations[brief['id']])
-    return dict(conversation_details=details,conversations=conversations,people=items,queue=queue,checking=key in probes,checked=health.get('checked'),
+    return dict(conversation_details=details,conversations=conversations,people=items,queue=queue,checking=key in probes,checked=directory.get('checked'),
                 history=[r for r in reversed(dispatch.records.get('_history',[])) if r['team']==key][:25])
+
+
+def challenge(target,team,member,reference,instance):
+    """A fresh nonce must come back through the selected open terminal."""
+    challenge=secrets.token_hex(16)
+    job=dict(operation='terminal',kind='channel_probe',team=team,member=member,
+             board='connection',round_id='probe-'+challenge,bound_id=reference,
+             payload=dict(challenge=challenge,read_only=True,release=False))
+    mid=secrets.token_hex(24)
+    try:
+        result=transport.unwrap(transport.request(target,transport.envelope(job,mid)),job,mid)
+        if (result.get('challenge')!=challenge or result.get('acknowledged') is not True
+                or result.get('channel') not in ('mailbox','terminal')):raise ValueError('No verified reply')
+        channel=result['channel']
+        return dict(state='Verified exchange' if channel=='mailbox' else 'Terminal reply only',
+                    verified=channel=='mailbox',terminal_proof=channel=='terminal',at=pi.now(),reference=reference,instance=instance)
+    except (OSError,KeyError,AttributeError,TypeError,ValueError) as exc:
+        state=str(exc) if str(exc) in ('Terminal busy','Mailbox read unavailable','Reply received but invalid',
+             'Claude sign-in required','No confirmed live dispatch','Awaiting terminal reply') else 'No verified reply'
+        return dict(state=state,verified=False,at=pi.now(),reference=reference,instance=instance)
+
+
+def verification_pool(dispatch,team):
+    """Slow mailbox checks may occupy both workers for several minutes."""
+    from concurrent.futures import ThreadPoolExecutor
+    if not hasattr(dispatch,'team_checks'):return dispatch.link_pool
+    if team not in dispatch.team_checks:
+        dispatch.team_checks[team]=ThreadPoolExecutor(max_workers=2,thread_name_prefix='mailbox')
+    return dispatch.team_checks[team]
+
+
+def check_links(dispatch,key,force=False,priority=()):
+    if not hasattr(dispatch,'link_tests'):return
+    agent=dispatch.service['agents'].get(key,{})
+    if agent.get('paused'):return
+    targets=dict(agent.get('engineering',{}).get('members',{}))
+    po=agent.get('po_terminal',{})
+    # Check the coordinator before any slow engineering mailbox tests.
+    if po:
+        role=po.get('role','PO')
+        targets.pop(role,None)
+        targets={role:po,**targets}
+    for name,t in targets.items():
+        if not t.get('socket') or t.get('paused') or t.get('provider','claude')!='claude':continue
+        identifier=(key,name)
+        previous=dispatch.links.get(identifier,{})
+        urgent=name in priority and hasattr(dispatch,'request_checks')
+        # A new outstanding request can renew an expired read-only challenge.
+        renew=(urgent and previous.get('exhausted') and previous.get('terminal_proof')
+               and time.time()-pi.datetime.fromisoformat(previous['at']).timestamp()>=900)
+        if renew:previous={}
+        pending=dispatch.link_tests.get(identifier)
+        if pending is not None:
+            # Move only work that has not begun. Never send a second live challenge.
+            if not urgent or getattr(pending,'prioritised',False) or not pending.cancel():continue
+            dispatch.link_tests.pop(identifier)
+        elif not force and not renew and time.monotonic()<dispatch.link_due.get(identifier,0):continue
+        coordinator=t is po
+        if coordinator and hasattr(dispatch,'coordinator_checks'):pool=dispatch.coordinator_checks
+        elif urgent and not coordinator:pool=dispatch.request_checks
+        else:pool=verification_pool(dispatch,key)
+        delay=30 if coordinator and previous.get('state')=='Terminal busy' else 120
+        dispatch.link_due[identifier]=time.monotonic()+delay
+        future=pool.submit(check_target,t,key,name,previous,force)
+        if hasattr(future,'cancel'):future.target=t
+        if urgent and hasattr(future,'cancel'):future.prioritised=True
+        dispatch.link_tests[identifier]=future
+
+
+def check_target(target,key,name,previous,force):
+    try:
+        info=transport.request(target,dict(operation='ping',team=key))
+        if info.get('relay_version',0)<8 or not info.get('live_terminal'):
+            return dict(state='Connector update required',verified=False)
+        instance=info['instance']
+        row=transport.request(target,dict(operation='identities',team=key))[name]
+        reference=row.get('reference')
+        if not row.get('verified') or not reference:
+            return dict(state=row.get('status') or 'Pairing required',verified=False)
+        same=previous.get('instance')==instance and previous.get('reference')==reference
+        proof=info.get('exchanges',{}).get(name) or {}
+        latest=info.get('terminal_status',{}).get(name)
+        now=time.time()
+        # The connector can outlive a planner restart. Never race an in-flight relay.
+        if latest in ('Message submitted · awaiting terminal reply','Checking enrolled terminal'):
+            return dict(state='Exchange in progress',verified=False)
+        if not force:
+            if (not (previous and not same) and proof.get('reference')==reference and latest=='Terminal replied'
+                    and proof.get('channel')=='mailbox' and now-86400<proof.get('at',0)<=now):
+                return dict(state='Verified exchange',verified=True,
+                            at=pi.datetime.fromtimestamp(proof['at'],pi.timezone.utc).isoformat(),
+                            reference=reference,instance=instance)
+            if same and latest not in ('Mailbox read unavailable','Reply received but invalid','Awaiting terminal reply'):
+                if previous.get('verified') and not (latest=='Terminal replied' and proof.get('channel')!='mailbox'):
+                    if now-86400<pi.datetime.fromisoformat(previous['at']).timestamp()<=now:
+                        return previous
+            # Keep checking identity passively after the retry budget is spent.
+            if same and previous.get('exhausted'):
+                return previous
+        return challenge(target,key,name,reference,instance)
+    except (OSError,ValueError,TypeError,AttributeError,KeyError):
+        return dict(state='Connector unavailable',verified=False)
+
+
+RETRY_SECONDS=(30,90)
+def finish_links(dispatch):
+    for key,test in list(getattr(dispatch,'link_tests',{}).items()):
+        if not test.done():continue
+        dispatch.link_tests.pop(key)
+        agent=dispatch.service['agents'].get(key[0],{})
+        po=agent.get('po_terminal',{})
+        target=po if po and key[1]==po.get('role','PO') else agent.get('engineering',{}).get('members',{}).get(key[1])
+        if not target or target is not getattr(test,'target',target) or target.get('paused') or agent.get('paused'):
+            dispatch.links.pop(key,None)
+            dispatch.link_due.pop(key,None)
+            continue
+        try:result=test.result()
+        except Exception:result=dict(state='Check failed',verified=False)
+        previous=dispatch.links.get(key,{})
+        delay=120
+        if result.get('state')=='Exchange in progress':
+            delay=30
+        elif not result.get('verified'):
+            same=all(previous.get(k)==result.get(k) for k in ('instance','reference'))
+            attempts=min(len(RETRY_SECONDS)+1,1+(previous.get('attempts',0) if same else 0))
+            result=dict(result,attempts=attempts,exhausted=attempts>len(RETRY_SECONDS))
+            if not result['exhausted']:delay=RETRY_SECONDS[attempts-1]
+        dispatch.links[key]=result
+        if result.get('state')=='Terminal busy':delay=30
+        dispatch.link_due[key]=time.monotonic()+delay
+    pending={team for team,_ in getattr(dispatch,'link_tests',{})}
+    for team,pool in list(getattr(dispatch,'team_checks',{}).items()):
+        if team not in pending:
+            dispatch.team_checks.pop(team).shutdown(wait=False)
+
+
+def health(dispatch,key,name):
+    item=getattr(dispatch,'links',{}).get((key,name),{})
+    return dict(state=item.get('state','Testing' if (key,name) in getattr(dispatch,'link_tests',{}) else 'Untested'),
+                verified=item.get('verified',False),at=item.get('at'),
+                attention=bool(item.get('exhausted')),
+                read_only=bool(item.get('terminal_proof') and item.get('at') and
+                               0<=time.time()-pi.datetime.fromisoformat(item['at']).timestamp()<900))

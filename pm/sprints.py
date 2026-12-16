@@ -296,6 +296,23 @@ def progress(board, body, actor):
         require(isinstance(body.get('note'),str) and body['note'].strip(),'Add a blocker or completion evidence.')
     note = pi.text(body.get('note')) if status in ('Blocked','Done') or body.get('note') else ''
     story.update(status=status,note=note,updated=pi.now())
+    # A manager can reconcile a delayed delivery after the assigned owner has replied.
+    # Only clear transport state for reviewed work. Preserve all authority and release gates.
+    x=board.get('execution',{})
+    x.get('autonomy',{}).get('reported_work',{}).pop(story['id'],None)
+    held=x.get('autonomy',{}).get('quarantined',{})
+    prior=held.get(story['id'],{})
+    receipt=x.get('delivery_holds',{}).get(prior.get('event'),{})
+    if (actor=='Manager' and status=='In review' and note and prior.get('at')
+            and receipt.get('kind')=='local_work' and receipt.get('member')==story.get('owner')
+            and receipt.get('story')==story['id'] and prior.get('reason')=='Awaiting terminal reply'):
+        for key,r in x.get('consults',{}).items():
+            if (r.get('member')==story['owner'] and r.get('story')==story['id'] and r.get('reply')
+                    and not r.get('denied') and r.get('answered','')>prior['at']
+                    and r.get('scope') and r['scope']==x['autonomy'].get('scope')):
+                receipt.update(reconciled=story['updated'],owner_reply=key)
+                del held[story['id']]
+                break
     today = datetime.now(ZoneInfo('Europe/London')).date().isoformat()
     board.setdefault('daily',{})[today] = {
         label:sum(s['status']==label for s in board['stories']) for label in STATES}
@@ -312,7 +329,18 @@ def change(state, key, body, actor, po=False):
         board['waiting'] = pi.text(body['note'])
         history(board,actor,board['waiting'])
     elif body['action']=='sprint_update':
+        if body.get('direct_source'):
+            import handoffs
+            require(not po and actor=='Manager' and body.get('note'),'Provide manager evidence.')
+            x=board['execution']
+            story=find(board['stories'],body['story'])
+            ids=body.get('status_requests')
+            require(isinstance(ids,list) and ids and all(
+                x.get('handoffs',{}).get(mid,{}).get('recipient')==story['owner'] and
+                handoffs.confirm_direct(board,body['direct_source'],mid) for mid in ids),'Stale or unrelated status report.')
         progress(board,body,actor)
+        if body.get('direct_source') and body['status']=='In progress':
+            x.setdefault('autonomy',{}).setdefault('reported_work',{})[body['story']]=body['direct_source']
     else:
         raise ValueError('Unsupported action.')
 
@@ -567,6 +595,16 @@ def manager(handler, data, runs, body):
         import po_decisions
         board=find(state['boards'],body['board'])
         require(board['team']==key and board.get('execution'),'Select the correct team and sprint.')
+        if body.get('decision')=='confirm_scope':
+            import connections
+            dispatcher=getattr(handler.server,'dispatcher',None)
+            config=dispatcher.service['agents'].get(key,{}) if dispatcher else {}
+            target=config.get('po_terminal',{})
+            ch=board['execution']['channel']
+            link=dispatcher.links.get((key,target.get('role','PO')),{}) if dispatcher else {}
+            require(target and not target.get('paused') and target.get('provider','claude')=='claude'
+                    and link.get('verified') and link.get('reference')==ch.get('reference'),
+                    'Verify the paired PO before sending a decision.')
         po_decisions.respond(data,board,body,portfolio)
         pi.save_json(data,FILE,state)
         handler.server.next_tick=0
@@ -589,7 +627,17 @@ def manager(handler, data, runs, body):
         require(board['team']==key,'Wrong team.')
         dispatcher=getattr(handler.server,'dispatcher',None)
         require(dispatcher and dispatcher.service.get('agents',{}).get(key),'Connect this team’s PO first.')
-        execution.ask_po(board,body['note'])
+        import followup,authority
+        programme=getattr(handler.server,'programme',None)
+        cfg=programme.api() if programme else {}
+        enabled=cfg.get('enabled') and cfg.get('clarify')
+        store=authority.load(data)
+        if cfg.get('enabled') and followup.lookup_receipt(board,body['note']):
+            pass
+        elif not followup.dependency_request(state,board,body['note'],portfolio['teams'],store,enabled) and not (enabled and
+                followup.dashboard(state,board,body['note'],dispatcher,authority.manager_policies(store,board),
+                                   datetime.now(ZoneInfo('Europe/London')),team)):
+            execution.ask_po(board,body['note'])
         pi.save_json(data,FILE,state)
         handler.server.next_tick=0
     elif action=='review_staffing':
@@ -749,6 +797,12 @@ def manager(handler, data, runs, body):
             policies=authority.load(data)
             import po_decisions
             po_decisions.present(b,policies)
+            programme=getattr(getattr(handler,'server',None),'programme',None)
+            if programme:
+                programme.present(b)
+                for link in b.get('daily_brief',{}).get('dependencies',[]):
+                    peer=next((item for item in state['boards'] if item['id']==link['peer']),None)
+                    if peer:link['team']=names.get(peer['team'],link['team'])
             b['authority_source']=authority.description(policies,key,b)
             if any(authority.policies(policies,key,b['id'])):
                 rev=authority.revision(policies,key,b)
@@ -758,7 +812,8 @@ def manager(handler, data, runs, body):
             b['coordination']=coordination.settings(state,key)
             b['po_online']=bool(config.get('po_terminal'))
             b['po_peer']=config.get('po_terminal',{}).get('peer')
-            b['session_links']=[dict(name=p['name'],connected=b['po_online'] if p['role']=='Product Owner' else
+            import connections
+            b['session_links']=[dict(name=p['name'],exchange=connections.health(dispatcher,key,p['name']),is_po=p['role']=='Product Owner',connected=b['po_online'] if p['role']=='Product Owner' else
                 p['name'] in config.get('engineering',{}).get('members',{}) and
                 not config['engineering']['members'][p['name']].get('paused')) for p in team['named']]
     for board in result['boards']:

@@ -21,6 +21,8 @@ Describe what you want to deliver. Progrello connects your product owner with en
 | **Build an AI team** | Describe a mission, review the suggested roles and edit the team chart. On macOS, open approved Claude Code sessions in named tabs and verify who receives each assignment. |
 | **Turn an idea into a backlog** | Give the product owner a brief. Review the proposed epics, features and stories, then choose which features the team should refine and estimate. |
 | **Plan a sprint** | Pick a scheduled sprint. Check remaining capacity, assignments, dependencies and readiness. Discuss open decisions with the product owner before kickoff. |
+| **Ask Progrello** | Compare selected teams’ delivery forecasts, risks and dependencies in one read-only briefing. Reopen past answers from chat history. |
+| **Triage sprint messages** | The optional AI Programme Manager uses Claude to review PO reports against local decision history and recommend follow-up. |
 | **Follow the work** | Ask the product owner for an update in sprint chat. Track each story on the board through review, completion and deployment to DEV and PRD. |
 | **Resolve review findings** | With local execution enabled, the product owner can return a specific gap to the original engineer, request fresh tests and review the revised files. Corrections can continue while the team shows progress. Repeated unresolved attempts trigger a PO investigation. |
 | **Coordinate independent work** | See assignments, recent draft activity and review status by team member. Specialists can prepare checklists while engineers work. |
@@ -77,6 +79,7 @@ This is an early, single-user release. Keep the server on your own computer. Bac
 
 ## Guides
 
+- [AI Programme Manager, usage and privacy](docs/programme-manager.md)
 - [PI planning and product owner inboxes](PI_PLANNING.md)
 - [Sprint readiness and blockers](READINESS.md)
 - [Agent setup, sprint execution and decision history](OPERATIONS.md)

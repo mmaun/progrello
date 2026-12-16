@@ -182,6 +182,9 @@ def finish(server,data):
             result = future.result()
             portfolio = merge(data,json.loads((Path(data)/"portfolio.json").read_text()))
             register(server,item,result,data,portfolio)
+            if server.dispatcher:
+                import connections
+                connections.check_links(server.dispatcher,key)
             item["peers"] = result["peers"]
             item["failed"] = result["failed"]
             pi.save_json(data,FILE,saved)
@@ -296,6 +299,12 @@ def api(server,data,portfolio,body):
     if not checks[key].done():
         return dict(checking=True)
     rows = checks.pop(key).result()
+    if server.dispatcher:
+        import connections
+        connections.finish_links(server.dispatcher)
+        connections.check_links(server.dispatcher,key)
+        for name,row in rows.items():
+            row['exchange']=connections.health(server.dispatcher,key,name)
     labels=team_host.session_labels(item["host"]["workspace"],item["team"]["name"],
                                     [p["role"] for p in item["team"]["named"]])
     return dict(rows=rows,labels=labels,guided=bool(item.get("guided")), failed=item.get("failed",[]),managed=bool(server.dispatcher))

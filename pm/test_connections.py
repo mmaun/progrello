@@ -148,3 +148,35 @@ class SingleSession(unittest.TestCase):
             pool.future.set_result(dict(reply='Awaiting team confirmation.'))
             tick()
             self.assertEqual(ex.conversation(m.sprints.load(root)['boards'][0])[-1]['reply'],'Awaiting team confirmation.')
+
+    def test_first_job_can_be_a_po_link(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp,patch.object(m,'PRIVATE',Path(tmp)):
+            root=Path(tmp)
+            service=dict(since='',agents={'t':dict(po_terminal=dict(role='PO',socket='test',uid=123))})
+            portfolio=dict(teams=[dict(id='t',named=[],active_epics=[])],epics=[],stories=[],features=[])
+            channel=dict(id='link',issues={},at=m.pi.now(),reference='12345678',role='PO')
+            board=dict(id='b',phase='started',team='t',start='2000-01-01',end='2099-12-31',started='2000-01-01',
+                plan=dict(goal='search'),stories=[],execution=dict(channel=channel,rounds={'start':dict(report={},at='2000-01-01')}))
+            m.pi.save_json(root,m.sprints.FILE,dict(boards=[board],briefs=[]))
+            pool=Mock()
+            dispatcher=m.Dispatcher(service,pool)
+            with patch.object(m,'verified_route',return_value=(dict(reference='12345678'),None)),patch.object(m.po_channel,'collect'),patch.object(m.po_channel,'reminder',return_value='') as remind:
+                dispatcher.tick(root,portfolio,dict(events=[]),[])
+                remind.assert_called_once()
+                self.assertEqual(pool.submit.call_args.args[-1]['bound_id'],'12345678')
+
+    def test_background_error_keeps_planner_alive(self):
+        import pi_server as server
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        app=SimpleNamespace(scheduler_enabled=True,dispatcher=None,next_tick=0,tick=Mock(side_effect=UnboundLocalError()))
+        with patch.object(server.team_design,'finish'),patch.object(server.initiatives,'finish'),patch.object(sys,'stderr'),patch.object(server,'monotonic',return_value=100):
+            server.PlannerServer.service_actions(app)
+            self.assertIn('Retrying',app.scheduler_status['error'])
+            server.PlannerServer.service_actions(app)
+            app.tick.assert_called_once()
+            app.tick.side_effect=None
+            with patch.object(server,'monotonic',return_value=121):
+                server.PlannerServer.service_actions(app)
+                self.assertEqual(app.tick.call_count,2)

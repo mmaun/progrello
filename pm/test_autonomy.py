@@ -227,3 +227,51 @@ class Autonomous(unittest.TestCase):
             self.answer(verdict='revise',gap='Case '+str(i),progress_evidence='Verified test '+str(i))
             self.assertTrue(a.sync(self.b,self.d))
             self.answer(assignments=[dict(self.item,gap='Case '+str(i))])
+
+    def test_packet_bound_and_rejection(self):
+        import json
+        p=execution.payload(self.state,'blue',self.current())
+        p.update(holds=['Keep approvals'],decision_history=[{'detail':'Unchanged'}],
+            pull_requests=[dict(number=5,stale=True,checks=[dict(conclusion='failure')]*300)],
+            conversation=[dict(reply='£'*20000)],prior_results=[dict(summary='x'*20000)])
+        job=dict(payload=p,member='PO',operation='terminal')
+        original=json.dumps(job)
+        first=a.planning_packet(job)
+        second=a.planning_packet(job,True)
+        self.assertEqual(json.dumps(job),original)
+        self.assertLessEqual(len(json.dumps(first)),a.PLAN_LIMIT)
+        self.assertLessEqual(len(json.dumps(second)),len(json.dumps(first)))
+        for k in ('holds','candidates','decision_history','stories','release'):
+            self.assertEqual(first['payload'][k],p[k])
+        self.assertEqual(first['payload']['pull_requests'][0]['check_counts'],{'failure':300})
+        self.assertTrue(first['payload']['pull_requests'][0]['stale'])
+        token=first['end_of_assignment']
+        reply=dict(context_complete=True,context_receipt=token,summary='Read all input')
+        a.validate_plan(reply,token)
+        for invalid in ({},dict(reply,context_complete=False),dict(reply,context_receipt=second['end_of_assignment']),
+                        dict(reply,summary='The PO could not read this round’s assignment in full.')):
+            with self.assertRaises(a.PlanContextError):a.validate_plan(invalid,token)
+        p['holds']=['x'*a.PLAN_LIMIT]
+        with self.assertRaises(a.PlanContextError):a.planning_packet(job)
+
+    def test_partial_plan_cannot_change_board(self):
+        import copy
+        before=copy.deepcopy(self.b)
+        with self.assertRaises(a.PlanContextError):
+            execution.accept(self.state,'blue',self.current(),dict(summary='Assignment was too large for the file reader',assignments=[self.item]),[])
+        self.assertEqual(self.b,before)
+
+    def test_recovery_cannot_expand_scope(self):
+        x=self.b['execution']
+        self.b['stories'][0]['status']='Blocked'
+        a.sync(self.b,self.d)
+        original=a.inputs(self.b,self.d)
+        x['messages']={'lookup':dict(local_lookup=True,reply='History',answered=self.d)}
+        self.assertEqual(original,a.inputs(self.b,self.d))
+        x['messages']['risk-'+self.d]=dict(risk_ids=['A'],risk_day=self.d,reply='Push now',answered=self.d,note='Review')
+        a.sync(self.b,self.d)
+        p=execution.payload(self.state,'blue',self.current())
+        self.assertEqual(p['recovery']['stories'],['A'])
+        self.assertEqual(p['candidates'],[])
+        self.assertFalse(p['release'])
+        with self.assertRaises(ValueError):self.plan()

@@ -117,7 +117,7 @@ function head(){
   menuToggle.setAttribute("aria-expanded","false");
   const stamp=(M.last_success||P.generated||"").replace("T"," ").slice(0,16);
   $("#fresh").textContent=stamp?"Refreshed "+stamp:"Refresh time unknown";
-  $("#nav").innerHTML="<div>"+TABS.map(([key,label])=>`<a href="${routeHref(key)}"${key===st.tab?' aria-current="page"':""}>${strategyIcon(navSymbols[key])}${esc(label)}</a>`).join("")+"</div>";
+  $("#nav").innerHTML="<div>"+TABS.map(([key,label])=>`<a href="${routeHref(key)}" title="${esc(label)}" aria-label="${esc(label)}"${key===st.tab?' aria-current="page"':""}>${strategyIcon(navSymbols[key])}${esc(label)}</a>`).join("")+"</div>";
 }
 
 function renderInbox(){
@@ -165,7 +165,7 @@ function overviewEpicButton(epic,selected,content,cls=""){
   return `<button type="button" class="overview-epic ${cls}" data-overview-epic="${esc(epic.id)}" aria-pressed="${epic.id===selected?.id}">${content}</button>`;
 }
 
-const navSymbols={overview:"grid",strategy:"compass",streams:"layers",teams:"users",sprints:"bolt",backlog:"list",roadmap:"road",calendar:"date",flow:"trend",risks:"shield",settings:"sliders"};
+const navSymbols={ask:"spark",overview:"grid",strategy:"compass",streams:"layers",teams:"users",sprints:"bolt",backlog:"list",roadmap:"road",calendar:"date",flow:"trend",risks:"shield",settings:"sliders"};
 function setAppearance(light){
   document.documentElement.dataset.mode=light?"light":"dark";
   $("#appearance").innerHTML=strategyIcon(light?"moon":"sun")+(light?"Dark":"Light");
@@ -1633,10 +1633,12 @@ function connectionPanel(team){
        <a href="#/sprints/${esc(team.id)}">Sprint planning ↗</a></div>
        ${d.queue.map(q=>`<div class="section-title" data-job="${esc(q.id)}"><span>${member(q.name)} · ${esc(q.kind)}</span><span>${esc(q.status)} ${q.retry?button("retry","Retry"):""}</span></div>${q.problem?`<small>${display(q.problem)}</small>`:""}`).join("")||'<span class="mut">No pending requests</span>'}</article>
        <div class="section-title"><h2>Team directory</h2>${d.checking?"Checking…":button("discover","Discover & test")}</div>
-       <p class="mut">Last check ${stamp(d.checked)} · Discovery checks enrolled connections and exact local roster matches.</p>
+       <p class="mut">Last check ${stamp(d.checked)} · Discover &amp; test sends a one-time mailbox check to each enabled Claude session. A verified exchange requires a matching reply.</p>
        <div style="${grid}">${d.people.map(p=>`<article class="spbox" style="margin:0;overflow-wrap:anywhere" data-name="${esc(p.name)}">
          <small>${labelFor(p.name)===p.role?"":esc(p.role)+" · "}${esc(p.provider)}</small><h3>${member(p.name)}</h3>
-         ${chip(p.paused?"Paused":p.link,(p.verified||p.link==="Reachable")&&!p.paused?"teal":"amber")}
+         ${chip(p.paused?"Paused":p.verified?p.exchange?.state||"Untested":p.link,p.verified&&p.exchange?.verified&&!p.paused?"teal":"amber")}
+         ${p.exchange?.at?`<small>Mailbox check ${stamp(p.exchange.at)}</small>`:""}
+         ${p.exchange?.state==="Mailbox read unavailable"||p.exchange?.state==="Terminal reply only"?"<p>Check the mailbox file prompt in this session. Allow only the assigned request and reply files.</p>":""}
          ${p.reference?`<p class="mut">${esc(p.activity)} · ID <code>${esc(p.reference)}</code></p>`:""}
          <p class="mut">${p.last?"Last inbox read "+stamp(p.last):"Session · "+esc(p.activity)}</p>
          ${p.candidate?`<div data-candidate="${esc(p.candidate)}">${button("connect","Connect matching Claude session")}<p class="mut">Starts paused</p></div>`:""}
@@ -1657,14 +1659,52 @@ function connectionPanel(team){
   load();
 }
 
+async function programmePanel(){
+  const root=$("#programme-panel");
+  if(!root||root.dataset.ready)return;
+  root.dataset.ready="1";
+  const when=at=>new Date(at).toLocaleString("en-GB",{dateStyle:"medium",timeStyle:"short"});
+  const teamName=k=>P.teams.find(t=>t.id===k)?.name||k;
+  async function render(body){
+    try{
+      const d=await piRequest("programme",body);
+      if(!root.isConnected)return;
+      const current=d.runs[0], failed=d.runs.some(r=>["failed","interrupted"].includes(r.state));
+      const status=!d.running?"Scheduler off":!d.enabled?"Off":d.error||failed?"Check activity":current?.state==="working"?"Reviewing":d.calls>=d.daily_limit?"Daily limit reached":"Listening";
+      root.innerHTML=`<article class="spbox"><div class="section-title"><strong>V2 · Supervised</strong>${chip(status,status==="Listening"?"teal":"amber")}</div>
+        <p class="mut">All teams · Local memory. Selected sprint context goes to Claude using your signed-in subscription. No code or release permissions.</p>
+        <form><p><label><input type="checkbox" name="enabled" ${d.enabled?"checked":""}> Review sprint messages and sync explicit PO acceptance to Done</label></p>
+        <p><label><input type="checkbox" name="clarify" ${d.clarify?"checked":""}> Allow read-only clarification and one daily PO risk check per authorised sprint</label></p>
+        <div class="row"><label>Daily AI calls <input name="limit" type="number" min="1" max="100" style="width:5em" required value="${d.daily_limit}"></label>
+        <button class="pi-button" ${d.running?"":"disabled"}>Save</button><span role="status">${body?"Saved":""}</span></div></form></article>
+        <div class="spbox"><div class="section-title"><strong>Today · UTC</strong><button class="pi-button pi-secondary" data-update>Refresh</button></div>
+        <p>${d.calls} / ${d.daily_limit} calls · ${d.tokens==null?"No usage reported":d.tokens.toLocaleString()+" reported tokens"} · ${d.memories} local records</p>
+        ${d.error?esc(d.error):""}
+        <details ${failed?"open":""}><summary>Recent calls</summary>${d.runs.map(r=>`<p>${esc(teamName(r.team))} · ${esc(when(r.at))} · ${esc(r.error||r.state)}</p>`).join("")}
+        ${failed?'<button class="pi-button pi-secondary" data-retry>Retry failed calls</button>':""}</details></div>
+        <h3>Recent assessments</h3>${d.activity.map(a=>`<details class="spbox"><summary>${esc(teamName(a.team))} · ${esc(a.kind.replace("_"," "))} · ${esc(when(a.at))}</summary>
+        <p>${esc(a.summary)}</p><strong>${esc(a.next)}</strong><p><a href="#/sprints/${encodeURIComponent(a.team)}/${encodeURIComponent(a.board)}">View sprint ↗</a></p></details>`).join("")||'<p class="mut">No assessments yet.</p>'}`;
+      root.querySelector("form").onsubmit=e=>{
+        e.preventDefault();
+        const f=e.target.elements;
+        render({action:"configure",enabled:f.enabled.checked,limit:Number(f.limit.value),clarify:f.clarify.checked});
+      };
+      root.querySelector("[data-update]").onclick=()=>render();
+      const retry=root.querySelector("[data-retry]");
+      if(retry)retry.onclick=()=>render({action:"retry"});
+    }catch(e){root.textContent=e.message;}
+  }
+  await render();
+}
+
 let settingsReturn="#/overview";
 function settings(){
   const [, ,requested,teamId]=location.hash.split("/");
-  const area=PI_LOCAL&&["authority","connections"].includes(requested)?requested:"prompts";
+  const area=PI_LOCAL&&["authority","connections","programme"].includes(requested)?requested:"prompts";
   const team=P.teams.find(t=>encodeURIComponent(t.id)===teamId)||P.teams[0];
-  if(!team&&area!=="prompts")return '<a href="#/teams">Create or restore a team</a>';
+  if(!team&&area!=="prompts"&&area!=="programme")return '<a href="#/teams">Create or restore a team</a>';
   const suffix=team?"/"+encodeURIComponent(team.id):"";
-  const sections=[["prompts","Prompt Repository","list"],["authority","Delegated Authority","shield"],["connections","Agent Connections","users"]];
+  const sections=[["prompts","Prompt Repository","list"],["authority","Delegated Authority","shield"],["connections","Agent Connections","users"],["programme","AI Programme Manager","spark"]];
   const key=Object.hasOwn(PROMPT_LABELS,requested)?requested:null;
   const label=PROMPT_LABELS[key];
   const selected=promptSettings.repository?.[key];
@@ -1678,6 +1718,10 @@ function settings(){
     </nav>
     <section class="pref-content"><h2 class="pref-title">${title}</h2>${content}</section>
   </div>`;
+  if(area==="programme"){
+    queueMicrotask(programmePanel);
+    return shell('<div id="programme-panel" class="sp">Loading local memory…</div>');
+  }
   if(area==="authority")return shell(authorityPage(team));
   if(area==="connections")return shell(connectionPage());
   if(!key)return shell(`<h3 class="pref-group">Sprint ceremonies</h3>
@@ -1706,7 +1750,7 @@ async function loadPrompts(){
   }catch(error){ promptSettings.error=error.message; }
   finally{
     promptSettings.loading=false;
-    if(st.tab==="settings"&&!["authority","connections"].includes(location.hash.split("/")[2])) $("#main").innerHTML=settings();
+    if(st.tab==="settings"&&!["authority","connections","programme"].includes(location.hash.split("/")[2])) $("#main").innerHTML=settings();
   }
 }
 
@@ -1760,7 +1804,266 @@ async function generateCeremonyPrompt(form){
 /*__TEAM_JS__*/
 /*__INITIATIVES_JS__*/
 /*__AUTHORITY_JS__*/
-const pages={sprints,overview,strategy,streams,teams,backlog,roadmap,calendar,flow,risks,settings};
+function askPortfolio(){
+  if(!PI_LOCAL)return '<p>Open the local planner to use Ask Progrello.</p>';
+  queueMicrotask(startPortfolio);
+  return `<section class="askpg">
+    <aside id="pg-history" aria-label="Chat history">
+      <div class="pg-history-head"><strong>Chat history</strong><button type="button" aria-label="Close history" data-hide>×</button></div>
+      <button class="pg-new" type="button">New chat</button>
+      <p>Each question runs independently.</p>
+      <div class="pg-recent"></div>
+    </aside>
+    <button type="button" data-shade aria-label="Dismiss history" tabindex="-1"></button>
+    <div class="pg-work">
+      <div class="pg-bar"><button aria-label="Toggle chat history" aria-controls="pg-history" type="button" data-toggle>
+      <svg viewBox="0 0 24 24" width="19" height="19" stroke="currentColor" stroke-width="1.7"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+      <button type="button" data-fresh>New chat</button></div>
+      <div class="askpg-thread" tabindex="0" role="log" aria-label="Programme conversation"></div>
+      <form>
+        <h1>What shall we tackle today?</h1>
+        <div class="pg-compose">
+          <button type="button" aria-label="Choose teams" aria-expanded="false" aria-controls="pg-teams" title="Choose teams" class="pg-add">+</button>
+          <div id="pg-teams" class="askpg-teams" hidden role="group" aria-label="Teams to consult"></div>
+          <textarea rows="1" name="question" maxlength="3000" required aria-label="Ask Progrello" placeholder="Ask about your portfolio or select teams to consult"></textarea>
+          <button class="pg-send" type="submit" disabled>Ask Progrello</button>
+        </div>
+        <div class="pg-selected"></div><div class="pg-mentions" aria-live="polite"></div>
+        <div class="askpg-suggest"><span>Try</span><button type="button">Which teams depend on each other?</button><button type="button">What’s at risk?</button><button type="button">Where could teams reuse work?</button></div>
+        <div role="status" class="mut"></div>
+      </form>
+    </div>
+  </section>`;
+}
+function startPortfolio(){
+  const root=document.querySelector(".askpg");
+  if(!root)return;
+  const form=root.querySelector("form"), log=root.querySelector(".askpg-thread"), teams=root.querySelector(".askpg-teams");
+  const field=form.elements.question, send=form.querySelector("[type=submit]"), status=form.querySelector("[role=status]");
+  const recent=root.querySelector(".pg-recent"), plus=root.querySelector(".pg-add"), toggle=root.querySelector("[data-toggle]");
+  const small=matchMedia("(max-width:760px)");
+  let busy=false,sequence=0,timer,signature="",last="",token=crypto.randomUUID(),available=false;
+  let active=location.hash.split("/")[2]||"", indexKey="", choices=[],info="";
+  const selected=()=>Array.from(teams.querySelectorAll("input:checked"),n=>n.value);
+  const notice=form.querySelector(".pg-mentions");
+  let confirmed="",current=null,sendError="",disconnected=false;
+  function missing(question,ids){
+    const text=question.normalize("NFC").toLowerCase();
+    return choices.filter(p=>{
+      if(!p.name||ids.includes(p.board))return false;
+      const name=p.name.normalize("NFC").toLowerCase();
+      for(let i=text.indexOf(name);i>=0;i=text.indexOf(name,i+1)){
+        if(!/[\p{L}\p{N}_]$/u.test(text.slice(0,i))&&!/^[\p{L}\p{N}_]/u.test(text.slice(i+name.length)))return true;
+      }
+      return false;
+    });
+  }
+  const scopeKey=()=>JSON.stringify([field.value,selected(),signature]);
+  const remaining=()=>confirmed===scopeKey()?[]:missing(field.value,selected());
+  function include(ids){
+    for(const n of teams.querySelectorAll("input"))if(!n.disabled&&ids.includes(n.value))n.checked=true;
+    update();field.focus();
+  }
+  notice.onclick=e=>{
+    if(busy)return;
+    if(e.target.matches("[data-include]"))include(remaining().map(p=>p.board));
+    if(e.target.matches("[data-only]")){confirmed=scopeKey();update();field.focus()}
+  };
+  function historyOpen(open){
+    root.classList.toggle("show-history",open);
+    toggle.setAttribute("aria-expanded",String(open));
+    root.querySelector(".pg-work").inert=small.matches&&open;
+    if(small.matches&&open)root.querySelector("[data-hide]").focus();
+  }
+  function adjustWidth(){
+    if(!root.isConnected){small.removeEventListener("change",adjustWidth);return}
+    historyOpen(!small.matches);
+    field.placeholder=small.matches?"Ask your portfolio…":"Ask about your portfolio or select teams to consult";
+  }
+  adjustWidth();
+  small.addEventListener("change",adjustWidth);
+  toggle.onclick=()=>historyOpen(!root.classList.contains("show-history"));
+  root.querySelector("[data-hide]").onclick=root.querySelector("[data-shade]").onclick=()=>{historyOpen(false);toggle.focus()};
+  function picker(open){
+    teams.hidden=!open;
+    plus.setAttribute("aria-expanded",String(open));
+    if(open)teams.querySelector("input:not(:disabled)")?.focus();
+  }
+  plus.onclick=()=>picker(teams.hidden);
+  root.addEventListener("click",e=>{if(!teams.contains(e.target)&&!plus.contains(e.target))picker(false)});
+  root.onkeydown=e=>{
+    if(e.key==="Enter"&&e.target.type==="checkbox"){e.preventDefault();picker(false);field.focus();return}
+    if(e.key!=="Escape")return;
+    if(!teams.hidden){picker(false);plus.focus()}
+    else if(root.classList.contains("show-history")){historyOpen(false);toggle.focus()}
+  };
+  const update=()=>{
+    const ids=selected();
+    const other=remaining();
+    const hint=other.length?`Mentioned but unselected · ${other.map(p=>esc(p.name)+(p.reason?" (unavailable)":"")).join(", ")}
+      ${other.some(p=>!p.reason)?'<button type="button" data-include>Include available teams</button>':""}
+      ${ids.length?'<button type="button" data-only>Use selected only</button>':""}`:"";
+    if(notice.innerHTML!==hint)notice.innerHTML=hint;
+    send.disabled=busy||!available||!field.value.trim()||!!(ids.length&&other.length);
+    send.textContent=busy?"Saving…":disconnected?"Reconnecting…":field.value.trim()&&!ids.length?"Choose teams":other.length?"Check teams":sendError?"Try again":"Ask Progrello";
+    const offset=field.scrollTop;
+    form.classList.toggle("expanded",field.value.length>38||field.value.includes("\n"));
+    field.style.height="auto";
+    field.style.height=Math.min(field.scrollHeight,145)+"px";
+    field.scrollTop=offset;
+    root.querySelector(".pg-selected").textContent=choices.filter(p=>ids.includes(p.board)).map(p=>p.name).join(" · ");
+  };
+  function show(id){
+    active=id;last=indexKey="";picker(false);
+    root.classList.toggle("reading",!!id);
+    if(small.matches)historyOpen(false);
+    history.replaceState(null,"",id?"#/ask/"+encodeURIComponent(id):"#/ask");
+  }
+  function reset(){
+    if(busy)return;
+    show("");sendError="";field.value="";token=crypto.randomUUID();
+    teams.querySelectorAll("input").forEach(n=>n.checked=false);
+    log.replaceChildren();update();field.focus();refresh()
+  }
+  root.querySelector(".pg-new").onclick=root.querySelector("[data-fresh]").onclick=reset;
+  recent.onclick=e=>{
+    const entry=e.target.closest("[data-chat]");
+    if(!entry||busy)return;
+    show(entry.dataset.chat);log.textContent="Loading…";log.focus();refresh();
+  };
+  root.classList.toggle("reading",!!active);
+  const dayKey=v=>new Date(v).toLocaleDateString("sv-SE",{timeZone:"Europe/London"});
+  function historyList(items){
+    const today=dayKey(Date.now()),key=JSON.stringify([today,active,items]);
+    if(key===indexKey)return;
+    indexKey=key;
+    let group="";
+    recent.innerHTML=[...items].reverse().map(q=>{
+      const age=(Date.parse(today)-Date.parse(dayKey(q.at)))/86400000;
+      const label=age<1?"Today":age===1?"Yesterday":age<7?"Previous 7 days":age<30?"Previous 30 days":"Earlier";
+      const heading=label===group?"":`<small>${group=label}</small>`;
+      return heading+`<button type="button" data-chat="${esc(q.id)}" ${q.id===active?'aria-current="true"':""} title="${esc(q.title)}"><span>${esc(q.title)}</span>${q.pending?"<i aria-label='In progress'></i>":""}</button>`;
+    }).join("")||'<p>No saved chats yet.</p>';
+  }
+  const prompts=[
+    "Compare the selected teams’ current and upcoming sprint commitments. Identify dependencies, delivery dates and prerequisites. Separate confirmed dependencies from possible ones. Recommend owners and next steps. Flag only decisions I need to make.",
+    "Which delivery risks could affect more than one team? Compare current commitments, blockers and deadlines. Recommend a recovery action and owner for each.",
+    "Compare the selected teams’ backlogs and plans. Where is effort duplicated or where could one team reuse another’s work? What evidence is missing?"
+  ];
+  root.querySelectorAll(".askpg-suggest button").forEach((btn,i)=>btn.onclick=()=>{field.value=prompts[i];field.setSelectionRange(0,0);update();field.focus();field.scrollTop=0});
+  field.oninput=teams.onchange=()=>{confirmed="";update()};
+  field.onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!send.disabled)form.requestSubmit()}};
+  const when=at=>esc(new Date(at).toLocaleString("en-GB",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"}));
+  function forecast(q){
+    const rows=q.participants.map(p=>({...p,...q.answer.forecasts[p.board]}));
+    const decisions=rows.flatMap(p=>p.decisions.map(d=>`<li><b>${esc(p.name)}</b> — ${teamLabels(p.team).display(d)}</li>`));
+    const sprints=[...new Set(rows.map(p=>p.sprint))];
+    return `<h2>${sprints.length===1?esc(sprints[0])+" delivery outlook":"Delivery outlook"}</h2>
+      <p class="pg-take">${esc(q.answer.summary)}</p>
+      <div class="pg-results">${rows.map(p=>{
+        const c=p.counts;
+        const reason=p.reason.replace(/\s+I agree with the PO\.$/i,"");
+        return `<div class="pg-result"><div><b>${esc(p.name)}</b> <span data-level="${esc(p.confidence)}">${esc(p.confidence)} confidence</span></div>
+        <div class="pg-numbers"><span>${c.done} of ${c.total} done</span><span>${c.review} in review</span>${c.blocked?`<span class="pg-block">${c.blocked} blocked</span>`:""}</div>
+        <p>${teamLabels(p.team).display(reason)}</p></div>`;
+      }).join("")}</div>
+      ${decisions.length?`<h3>What needs your attention</h3><ol>${decisions.join("")}</ol>`:"<p>No founder decisions identified.</p>"}
+      <details data-proof="plan-${esc(q.id)}"><summary>Risks and recovery plan</summary>
+      ${rows.map(p=>{
+        const labels=teamLabels(p.team);
+        return `<h3>${esc(p.name)} · ${esc(p.sprint)}</h3>
+          <p><b>Staffing</b> — ${labels.display(p.capacity)}</p><p><b>Next steps</b> — ${labels.display(p.recovery)}</p>
+          ${p.risks.length?`<ul>${p.risks.map(r=>`<li>${labels.display(r)}</li>`).join("")}</ul>`:""}`;
+      }).join("")}</details>`;
+  }
+  function progress(q,limit,comparing){
+    const waiting=q.participants.filter(p=>!p.reply);
+    const issues=q.participants.filter(p=>!["PO replied","Queued"].includes(p.status));
+    const hold=q.cancelled?"Cancelled":q.error||(!available?"Programme Manager paused":issues.length?issues.map(p=>p.name+" · "+p.status).join(" / "):!waiting.length&&limit&&!comparing?"Daily allowance reached":"");
+    const title=hold|| (comparing?"Reviewing the evidence":waiting.length?"Gathering team updates":"Reports ready for review");
+    return `<div class="pg-progress" role="status">
+      <b>${hold?"":'<span class="pg-pulse" aria-hidden="true"><i></i><i></i><i></i></span>'}${esc(title)}</b>
+      ${hold?"":`<div>${q.participants.map(p=>`<span>${p.reply?"✓":"○"} ${esc(p.name)}</span>`).join(" ")}</div>`}</div>
+      ${q.cancelled?"":`<button data-stop="${esc(q.id)}">Stop waiting</button>${q.error?`<button data-retry="${esc(q.id)}">Retry assessment</button>`:""}`}`;
+  }
+  function row(q,limit,comparing){
+    const a=q.answer,absent=missing(q.question,q.participants.map(p=>p.board));
+    const question=q.question.length>220?`<details data-proof="question"><summary>${esc(q.question.split("\n")[0].slice(0,155))} …</summary>${esc(q.question)}</details>`:esc(q.question);
+    const result=!a?progress(q,limit,comparing):a.forecasts?forecast(q):
+      `<p class="pg-take">${esc(a.summary)}</p>${[...new Set([a.evidence,a.next])].filter(t=>t&&t!==a.summary).map(t=>`<p>${esc(t)}</p>`).join("")}`;
+    return `<article><div class="askpg-you">${question}</div>
+      <div class="askpg-response">
+      ${absent.length?`<div class="pg-gap"><b>Partial coverage</b> · ${absent.map(p=>esc(p.name)).join(", ")} not consulted.
+      ${absent.some(p=>!p.reason)?'<button data-prepare>Prepare wider review</button>':"Check team connections."}</div>`:""}
+      ${result}
+      ${a?`<footer><span>Progrello · ${when(q.answered)}</span><button data-reassess="${esc(q.id)}" title="Use the current board and existing team reports">↻ Reassess</button></footer>`:""}
+      </div></article>`;
+  }
+  async function refresh(body){
+    if(busy||!root.isConnected)return;
+    const request=++sequence;
+    busy=!!body;clearTimeout(timer);
+    if(body){sendError="";picker(false);update();status.textContent="Saving…"}
+    try{
+      const data=await piRequest("portfolio-chat?view="+encodeURIComponent(active||"new"),body);
+      if(!root.isConnected||request!==sequence)return;
+      disconnected=false;
+      available=data.enabled&&data.running;
+      if(body?.action==="ask"){
+        if(field.value.trim()===body.question)field.value="";
+        token=crypto.randomUUID();show(data.selected);
+      }
+      historyList(data.history);
+      choices=data.choices;
+      const sig=JSON.stringify(choices);
+      if(signature!==sig){
+        const chosen=selected();signature=sig;
+        teams.innerHTML='<strong>Choose teams</strong>'+choices.map(p=>`<label><input type="checkbox" value="${esc(p.board)}" ${p.reason?"disabled":chosen.includes(p.board)?"checked":""}>
+          <span>${esc(p.name)} · ${esc(p.sprint)}${p.reason?" · "+esc(p.reason):""}</span></label>`).join("")+'<button type="button" data-done>Done</button>';
+        teams.querySelector("[data-done]").onclick=()=>{picker(false);field.focus()};
+      }
+      const q=data.thread.find(item=>item.id===active);
+      current=q;const comparing=data.comparing===active;const fresh=JSON.stringify([active,q,data.limit_reached,sig,available,comparing]);
+      if(fresh!==last){
+        const opened=new Set(Array.from(log.querySelectorAll("details[open]"),el=>el.dataset.proof));
+        const first=!last;last=fresh;
+        log.innerHTML=q?row(q,data.limit_reached,comparing):active?"Chat unavailable. Choose another saved chat.":"";
+        for(const el of log.querySelectorAll("details"))el.open=opened.has(el.dataset.proof);
+        if(first)log.scrollTop=0;
+      }
+      info=!available?'<a href="#/settings/programme">Enable Programme Manager and read-only clarification</a>':!choices.length?"No active sprints.":"Use + to choose teams. Only the selected POs receive your question.";
+      if(sendError&&available)status.textContent=sendError;
+      else status.innerHTML=active&&available&&choices.length?"":info;
+    }catch(err){
+      if(request===sequence){
+        disconnected=err instanceof TypeError||err instanceof SyntaxError;
+        if(disconnected)available=false;
+        if(body)sendError=disconnected?"Delivery unconfirmed. Retry the same request to check it safely.":err.message;
+        status.textContent=disconnected?"Connection lost. Reconnecting automatically. "+(sendError||(field.value.trim()?"Your draft is still here.":"")):err.message;
+      }
+    }
+    finally{if(request===sequence){busy=false;update();if(root.isConnected)timer=setTimeout(()=>refresh(),5000)}}
+  }
+  form.onsubmit=e=>{
+    e.preventDefault();
+    if(send.disabled)return;
+    if(!selected().length){picker(true);return}
+    if(remaining().length){update();return}
+    refresh({action:"ask",boards:selected(),question:field.value.trim(),token});
+  };
+  log.onclick=e=>{const b=e.target.closest("button");if(b?.hasAttribute("data-prepare")){
+    if(busy||!current)return;
+    if(field.value.trim()&&!confirm("Replace your unsent draft with the saved question?"))return;
+    const ids=current.participants.map(p=>p.board),question=current.question;
+    reset();field.value=question;include(ids.concat(missing(question,ids).map(p=>p.board)));
+    field.setSelectionRange(0,0);field.scrollTop=0;return;
+  }
+  if(b&&!busy)refresh({action:b.dataset.reassess?"reassess":b.dataset.retry?"retry":"cancel",id:b.dataset.reassess||b.dataset.retry||b.dataset.stop})};
+  refresh();
+}
+
+if(PI_LOCAL)TABS.splice(1,0,["ask","Ask Progrello"]);
+const pages={ask:askPortfolio,sprints,overview,strategy,streams,teams,backlog,roadmap,calendar,flow,risks,settings};
 const detailsPages={epic:epicPage,capability:capabilityPage,feature:featPage,story:storyPage,task:taskPage,stream:streamProfile};
 
 function render(moveFocus=false){
@@ -1785,11 +2088,12 @@ function render(moveFocus=false){
     const id=branch.dataset.backlogBranch;
     if(branch.open) st.backlogOpen.add(id); else st.backlogOpen.delete(id);
   }
+  document.body.classList.toggle("in-ask",st.tab==="ask"&&PI_LOCAL);
   document.body.classList.toggle("in-settings",st.tab==="settings");
   main.innerHTML=isDetail?detailsPages[page](id):st.tab==="teams"?(isPI?piPage(id,quarter):teams(id,section)):pages[st.tab]();
   if(st.tab==="teams"&&PI_LOCAL)void showTeamWork();
   if(st.tab==="teams"&&PI_LOCAL&&piState.runs===null) void piLoad();
-  if(st.tab==="settings"&&PI_LOCAL&&!["authority","connections"].includes(location.hash.split("/")[2])&&!promptSettings.repository&&!promptSettings.error) void loadPrompts();
+  if(st.tab==="settings"&&PI_LOCAL&&!["authority","connections","programme"].includes(location.hash.split("/")[2])&&!promptSettings.repository&&!promptSettings.error) void loadPrompts();
   if(moveFocus) main.focus({preventScroll:true});
   head();
   showMailStatus();

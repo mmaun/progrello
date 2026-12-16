@@ -140,3 +140,59 @@ class Decisions(unittest.TestCase):
         self.assertFalse(self.x.get('reviews'))
         self.assertFalse(a.load(self.data)['requests'])
         with self.assertRaises(ValueError):self.choose('resolve',card=card,resolution='approved')
+
+class ScopedReviews(unittest.TestCase):
+    cards=Decisions.cards
+    choose=Decisions.choose
+    save=Decisions.save
+    policy=Decisions.policy
+    job=Decisions.job
+    def setUp(self):
+        Decisions.setUp(self)
+        self.x['inbound']['M'].update(kind='question',text=(
+            'Founder go needed: rerun the invoice dev rehearsal from #42 head abcd123. '
+            'Scope: dev only, synthetic accounts. Stop on the first error. '
+            'No pre-PRD, no prod, no merge. To approve, the founder types: go rerun #42 dev rehearsal.'))
+        d.sync.reconcile(self.b)
+
+    def test_scope_confirmation(self):
+        card=self.cards()[0]
+        self.assertEqual(card['confirmation']['phrase'],'go rerun #42 dev rehearsal')
+        for wrong in ['approve','go rerun #43 dev rehearsal','go rerun #42 dev rehearsal and merge']:
+            with self.assertRaises(ValueError):self.choose('confirm_scope',card,phrase=wrong)
+        self.assertNotIn('messages',self.x)
+        self.choose('confirm_scope',card,phrase=card['confirmation']['phrase'])
+        self.assertIn('abcd123',next(iter(self.x['messages'].values()))['note'])
+        self.assertFalse(self.cards())
+        with self.assertRaises(ValueError):self.choose('confirm_scope',card,phrase=card['confirmation']['phrase'])
+        self.assertEqual(len(self.x['messages']),1)
+
+    def test_no_mixed_or_stale(self):
+        card=self.cards()[0]
+        m=self.x['inbound']['M']
+        m['text']=m['text'].replace('synthetic','push and deploy then synthetic')
+        self.assertNotIn('confirmation',self.cards()[0])
+        with self.assertRaises(ValueError):self.choose('confirm_scope',card,phrase=card['confirmation']['phrase'])
+
+    def test_direct_rerun(self):
+        self.x['inbound']['M']['at']='2022'
+        def report(k,at,text):
+            self.x['inbound'][k]=dict(kind='decision',reference='po',at=at,text=text)
+            d.sync.reconcile(self.b)
+        report('A','2023','Founder "Rerun the test" approves the rerun of the invoice dev rehearsal from #42 head abcd123. Dev only with synthetic records.')
+        report('B','2024','PO acceptance: synthetic dev rehearsal rerun from abcd124 passed')
+        self.assertFalse(d.sync.closed(self.x,'M'))
+        self.assertNotIn('confirmation',self.cards()[0])
+        report('C','2025','PO acceptance: synthetic dev rehearsal rerun from abcd123 passed')
+        self.assertEqual(d.sync.record(self.x,'M')['state'],'external')
+        self.assertFalse(self.cards())
+        d.sync.reconcile(self.b)
+        self.assertEqual(len(d.sync.record(self.x,'M')['events']),1)
+
+    def test_plan_question(self):
+        cycle=self.x['autonomy']['cycles'][self.x['autonomy']['current']]
+        cycle['decision']='Founder: push the reviewed change?'
+        card=next(r for r in self.cards() if r['kind']=='plan')
+        with self.assertRaises(ValueError):self.choose('approve',card)
+        self.choose('decline',card)
+        self.assertFalse(any(r['kind']=='plan' for r in self.cards()))

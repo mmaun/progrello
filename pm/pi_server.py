@@ -38,12 +38,25 @@ class PlannerServer(HTTPServer):
     def service_actions(self):
         team_design.finish(self, DATA)
         initiatives.finish(self, DATA)
+        if monotonic() < getattr(self, "_retry_after", 0):
+            return
         if self.dispatcher and self.dispatcher.has_reply():
             self.next_tick = 0
         if not self.scheduler_enabled or monotonic() < self.next_tick:
             return
         self.next_tick = monotonic() + 20
-        self.tick()
+        try:
+            self.tick()
+            if getattr(self,'programme',None):
+                self.programme.dispatcher=self.dispatcher
+                self.programme.tick()
+        except Exception as error:
+            # Keep serving requests if a background delivery fails. Never log message contents.
+            self._retry_after = monotonic() + 20
+            self.scheduler_status = {"active": True, "error": "Background processing interrupted. Retrying in 20 seconds."}
+            import traceback
+            traceback.print_tb(error.__traceback__)
+            print(type(error).__name__, file=sys.stderr)
 
     def tick(self):
         try:
@@ -171,6 +184,23 @@ class Handler(BaseHTTPRequestHandler):
 
         if url.path == "/api/pi/team-design" and write:
             return self.reply(200,team_design.api(self.server,DATA,self.portfolio(),self.request_data()))
+
+        if url.path == "/api/pi/portfolio-chat":
+            manager=getattr(self.server,'programme',None)
+            if not manager:raise ValueError('Programme Manager unavailable.')
+            if write and not self.server.scheduler_enabled:raise ValueError('Automatic processing is disabled.')
+            result=manager.portfolio(self.portfolio(),self.request_data() if write else None,
+                                     parse_qs(url.query).get('view',[None])[0])
+            if write:self.server.next_tick=0
+            return self.reply(200,dict(result,running=self.server.scheduler_enabled))
+
+        if url.path == "/api/pi/programme":
+            manager=getattr(self.server,'programme',None)
+            if not manager:raise ValueError('Local manager unavailable. Check write access to the data directory.')
+            if write and not self.server.scheduler_enabled:raise ValueError('Automatic processing is disabled on this server.')
+            result=manager.api(self.request_data() if write else None)
+            if write:self.server.next_tick=0
+            return self.reply(200,dict(result,running=self.server.scheduler_enabled))
 
         if url.path == "/api/pi/authority":
             import authority
@@ -380,7 +410,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     with (PlannerServer(("127.0.0.1", args.port), Handler) as server,
           ThreadPoolExecutor(max_workers=5, thread_name_prefix="po-delivery") as delivery_pool,
+          ThreadPoolExecutor(max_workers=1, thread_name_prefix="programme") as manager_pool,
           ThreadPoolExecutor(max_workers=1, thread_name_prefix="standup-draft") as prompt_worker):
+        import programme_manager
+        try:
+            server.programme=programme_manager.Manager(DATA,manager_pool)
+        except (OSError,programme_manager.sqlite3.Error):
+            server.programme=None
         server.dispatcher = None
         server.prompt_worker = prompt_worker
         server.prompt_job = None

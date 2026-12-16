@@ -1,5 +1,6 @@
 """Founder decisions and single-request reviews using the existing local work queue."""
 import re
+import triage
 import decision_sync as sync
 import authority as auth
 import autonomy
@@ -15,6 +16,7 @@ def source(b,mid):
     x=b['execution']
     m=x.get('inbound',{}).get(mid)
     ch=x.get('channel',{})
+    if mid in x.get('manager_cases',{}) and x['manager_cases'][mid].get('answer'):return
     if not m or m.get('channel',ch.get('id'))!=ch.get('id') or not ch.get('reference') or m['reference']!=ch['reference'] or m['at']<ch['at']:return
     h=x.get('handoffs',{}).get(mid,{})
     if h and (h.get('channel')!=ch['id'] or not h.get('restricted')):return
@@ -44,7 +46,7 @@ def candidates(b,store,mid):
 
 def can_assess(b,store,mid):
     m=source(b,mid)
-    if not m or not LOCAL.search(m['text']):return False
+    if not m or triage.TEST.search(m['text']) or triage.LOOKUP.search(m['text']) or not LOCAL.search(m['text']):return False
     text=m['text']
     if re.search(r'\b(?:do not|decline|refuse|stop|never|unauthori[sz]ed|already approved|under the founder|founder go, typed|push only|approval to push|bypass|destructive|delete|disable safeguards)\b',text,re.I):return False
     # A mixed request needs an explicit local task. A release or test reference alone is insufficient.
@@ -109,10 +111,17 @@ def present(b,store):
         m=source(b,mid)
         reg=sync.record(x,mid)
         if not m or sync.closed(x,mid):continue
+        if reg.get('local_receipt') and reg.get('state') in ('partial','conflict'):
+            receipt=reg['local_receipt']
+            receipts.append(dict(id=mid,at=receipt['at'],status='once',title=receipt['owner']+' · Local preparation only',
+                note='Previously approved. No publication, rerun or deployment authorised.'))
+            if reg['state']=='partial' and reg['events'][-1]['evidence']=='local-'+receipt['cycle']:continue
         if reg.get('state') in ('partial','conflict'):
             last=reg['events'][-1]
             cards.append(dict(id=mid,revision=revision(b,store,mid),kind='message',at=last['at'],text=m['text'],
-                title='PO · Review request',reason=last['detail'],attention=reg['state'],can_assess=False))
+                title='PO · Review request',reason=last['detail'] or (
+                    'Local preparation was approved earlier. Ask the PO to clarify any additional action.'
+                    if reg.get('local_receipt') else 'Ask the PO to clarify the outstanding decision.'),attention=reg['state'],can_assess=False))
             continue
         d=x.get('reviews',{}).get(mid,{})
         if d.get('status') in ('queued','checking','assigned','declined'):
@@ -127,6 +136,12 @@ def present(b,store):
         cards.append(dict(id=mid,revision=revision(b,store,mid),kind='message',at=m['at'],text=m['text'],
             title=x.get('handoffs',{}).get(mid,{}).get('recipient','PO')+' · Review request',
             reason=d.get('reason','') or ('Possible PO confirmation found. Check the linked update under Already resolved.' if reg.get('matches') else ''),can_assess=can_assess(b,store,mid)))
+    for card in cards:
+        scope=rehearsal_scope(b,card)
+        if scope:card.update(confirmation=scope,can_assess=False)
+    question=plan_card(b,store)
+    if question:cards.append(question)
+    for card in cards:triage.decorate(card)
     b['decision_cards']=sorted(cards,key=lambda c:c['at'],reverse=True)
     b['decision_receipts']=receipts
 
@@ -141,6 +156,23 @@ def respond(data,b,body,portfolio):
     mid=card['id']
     action=body['decision']
     if 'story' in body or 'owner' in body:raise ValueError('Only the PO can propose an assignment.')
+    if action in ('record_yes','record_no'):
+        if not card.get('record_only'):raise ValueError('No record-only decision available.')
+        state='simulated' if card.get('simulation') else 'recorded'
+        choice='Approve' if action=='record_yes' else 'Decline'
+        detail=choice+' · '+(card.get('question') or card['text'])[:400]+' · Record only. No authority granted.'
+        if card['kind']=='plan':
+            x.setdefault('plan_answers',{})[mid]=dict(at=pi.now(),state=state,text=card['text'],detail=detail)
+        else:
+            sync.append(b,mid,state,'Founder','choice-'+mid,pi.now(),detail,choice)
+            sync.record(x,mid)['label']=card.get('label','Founder choice')
+        return
+    if (card.get('simulation') or card.get('record_only')) and action!='discuss':
+        raise ValueError('Simulation only. No dispatch or real approval.')
+    if action=='confirm_scope':
+        return relay_founder_scope(b,card,body,store)
+    if card['kind']=='plan' and action not in ('discuss','decline'):
+        raise ValueError('Ask the PO for a separate, scoped request.')
     if action=='resolve':
         if card['kind']=='policy':
             if body.get('resolution') not in ('approved','external','obsolete'):raise ValueError('Choose a resolution.')
@@ -162,9 +194,81 @@ def respond(data,b,body,portfolio):
         if card['kind']=='message':
             x.setdefault('reviews',{})[mid]=dict(status='declined',at=pi.now())
             sync.append(b,mid,'declined','Founder','decline-'+mid,pi.now())
+    if card.get('simulation'):note='Hypothetical discussion only. No action or permission. '+note
     execution.ask_po(b,note+' Decision '+sync.ref(b,mid)+'. Request for context only: '+card['text'][:2000])
     msg=list(x['messages'].values())[-1]
     msg.update(decision_for=mid,display=note,reference=x.get('channel',{}).get('reference'))
+    if card['kind']=='plan' and action=='decline':
+        x.setdefault('plan_answers',{})[mid]=dict(at=msg['at'],state='declined',text=card['text'])
     if card['kind']=='policy' and action!='discuss':
         auth.api(data,portfolio,dict(team=b['team'],board=b['id'],scope='sprint',request=mid,
             revision=card['revision'],action='once' if action=='approve' else 'decline'))
+
+
+def plan_card(b,store):
+    """Surface the current PO question once. Never turn free text into execution authority."""
+    x=b['execution']
+    a=x.get('autonomy',{})
+    cycle=a.get('cycles',{}).get(a.get('current'),{})
+    text=cycle.get('decision')
+    ch=x.get('channel',{})
+    if not text or cycle.get('request') or not ch.get('reference') or not ch.get('id'):return
+    words=' '.join(text.lower().split())
+    mid='plan-'+auth.digest([b['team'],b['id'],ch['id'],ch['reference'],words])[:24]
+    if x.get('plan_answers',{}).get(mid):return
+    if any(' '.join(m['text'].lower().split())==words for m in sync.verified(b).values()):return
+    proposal=triage.budget(text)
+    if proposal:
+        matches=[k for k,m in sync.verified(b).items() if triage.budget(m['text'])==proposal
+                 and (source(b,k) or sync.closed(x,k)) and
+                 sync.record(x,k).get('state')!='duplicate']
+        if any(v.get('kind')=='duplicate' and k in sync.verified(b) and
+               triage.budget(x['inbound'][k]['text'])==proposal for k,v in x.get('manager_cases',{}).items()):return
+        if len(matches)==1:return
+    return dict(kind='plan',id=mid,text=text,title='PO · Review request',at=cycle.get('updated') or cycle['at'],
+                revision=auth.digest([auth.revision(store,b['team'],b),mid,a['current'],text]))
+
+
+def rehearsal_scope(b,card):
+    """Only an explicit, single-target sandbox rehearsal has a typed confirmation."""
+    x=b['execution']
+    mid=card['id']
+    message=sync.verified(b).get(mid)
+    if (card['kind']!='message' or not message or message.get('kind')!='question'
+            or sync.record(x,mid).get('state')!='open' or mid in x.get('handoffs',{})
+            or x['channel'].get('offline')):return
+    text=message['text']
+    # No model text or free-form commands are ever copied into a grant.
+    match=re.search(r'(?i)\bdev rehearsal from (#\d{1,9}) head ([0-9a-f]{7,40})\b',text)
+    if not match:return
+    pr,head=match.groups()
+    phrase='go rerun '+pr+' dev rehearsal'
+    if not (re.search(r'(?i)^founder go needed: rerun [\w -]+dev rehearsal',text)
+            and 'scope: dev only' in text.lower() and 'synthetic' in text.lower()
+            and 'stop on the first error' in text.lower()
+            and 'no pre-prd, no prod, no merge' in text.lower()
+            and text.rstrip('.').endswith('To approve, the founder types: '+phrase)
+            and re.findall(r'#\d+',text)==[pr,pr]):return
+    rest=text.lower().replace('no pre-prd, no prod, no merge','')
+    if re.search(r'\b(?:prod\w*|pre-prd|push\w*|merg\w*|deploy\w*|live|real|delete|release|shell|credential\w*)\b|[;`$]|https?://',rest):return
+    if any(m['at']>message['at'] and pr in m['text'] and re.search(r'(?i)\b(rehearsal|withdrawn|cancelled|superseded)\b',m['text'])
+           for m in sync.verified(b).values()):return
+    return dict(phrase=phrase,scope='One development rehearsal on synthetic data only, '+pr+' at '+head+
+                '. Stop on the first error. No push, merge, deployment, pre-production or production change. No other work.')
+
+
+def relay_founder_scope(b,card,body,store):
+    import execution
+    x=b['execution']
+    mid=card['id']
+    ch=x['channel']
+    scope=rehearsal_scope(b,card)
+    policies=auth.policies(store,b['team'],b['id'])
+    if (not scope or scope!=card.get('confirmation') or body.get('phrase')!=scope['phrase']
+            or any(p and (p.get('paused') or p.get('revoked')) for p in policies)):
+        raise ValueError('The scope or confirmation changed. Review the original request.')
+    note=scope['phrase']+'. '+scope['scope']
+    execution.ask_po(b,note)
+    msg=list(x['messages'].values())[-1]
+    msg.update(decision_for=mid,display=note,reference=ch['reference'],channel=ch['id'],founder_scope=True)
+    sync.append(b,mid,'approved','Founder','scoped-'+mid,pi.now(),scope['scope'])

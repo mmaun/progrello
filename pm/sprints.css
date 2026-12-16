@@ -584,3 +584,7 @@ body.in-ask{display:grid;grid-template-columns:216px minmax(0,1fr);grid-template
 @keyframes pgWave{0%{transform:scaleY(.35);opacity:.45}100%{transform:scaleY(1);opacity:1}}
 @media(prefers-reduced-motion:reduce){.pg-pulse i{animation:none}}
 @media(max-width:1000px){.pg-result{grid-template-columns:1fr}}
+
+.askpg-thread article+article{margin-top:28px;padding-top:20px;border-top:1px solid var(--line)}
+.askpg .askpg-response h3+ul{margin-top:4px}
+.askpg .askpg-response h3+ul li{margin:5px 0}

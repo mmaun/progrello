@@ -278,6 +278,19 @@ function sprintScopeStats(rows){
     hours:rows.length&&rows.every(s=>Number.isFinite(s.hours))?rows.reduce((n,s)=>n+s.hours,0):null};
 }
 // Team-local presentation only. Session keys, evidence and form values stay unchanged.
+function displayMembers(value,resolve){
+  return String(value??"").replace(/\bMembers?\s+\d+(?:(?:,\s*(?:and\s+)?|\s+(?:and|&)\s+|\s*[-–]\s*)\d+)*\b/g,match=>{
+    const ids=match.match(/\d+/g);
+    if(ids.length===1)return resolve("Member "+ids[0]);
+    if(/[-–]/.test(match)){
+      if(ids.length!==2||+ids[1]<=+ids[0]||+ids[1]-ids[0]>50)return match;
+      const group=Array.from({length:+ids[1]-ids[0]+1},(_,i)=>"Member "+(+ids[0]+i));
+      return group.some(k=>resolve(k)===k)?match:group.map(resolve).join(", ");
+    }
+    return match.replace(/^Members?\s+/,"").replace(/\d+/g,id=>resolve("Member "+id));
+  });
+}
+
 function teamLabels(team){
   if(typeof team==="string")team=P.teams.find(t=>t.id===team);
   const people=team?.named||[];
@@ -294,7 +307,7 @@ function teamLabels(team){
   }
   const name=key=>aliases.get(key)??key;
   // Whole keys only, including in saved PO reports. Do not expand PO in ordinary prose.
-  const text=value=>String(value??"").replace(/\bMember \d+\b|^PO(?= · )|(?<= · )PO$/g,name);
+  const text=value=>displayMembers(value,name).replace(/^PO(?= · )|(?<= · )PO$/g,name);
   const display=value=>esc(text(value));
   const member=key=>aliases.has(key)?esc(name(key)):display(key);
   return {name,text,display,member};

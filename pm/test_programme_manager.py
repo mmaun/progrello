@@ -269,3 +269,62 @@ class PortfolioChat(unittest.TestCase):
         self.assertEqual(answer['forecasts']['bbeta']['counts'],dict(done=0,blocked=0,review=1,total=1))
         result['forecasts']['bbeta']['confidence']='95%'
         with self.assertRaises(ValueError):pm.assessment_result(result,q['teams'],ctx)
+
+    def test_followup_restores_chat_and_isolates_each_po(self):
+        import execution
+        key=self.submit()
+        state=pm.sprints.load(self.data)
+        for b in state['boards'][:2]:
+            b['execution']['messages'][key].update(reply='private '+b['team'],answered=pm.stamp())
+        pm.pi.save_json(self.data,'sprints.json',state)
+        self.manager.process()
+        self.manager.process()
+        follow=dict(self.ask,question="Who owns that?",token='e'*24,parent=key)
+        for invalid in (dict(follow,boards=['bbeta']),dict(follow,parent='missing')):
+            with self.assertRaises(ValueError):self.manager.portfolio(self.portfolio,invalid,view=key)
+        view=self.manager.portfolio(self.portfolio,follow,view=key)
+        child=view['selected']
+        self.assertEqual([q['id'] for q in view['thread']],[key,child])
+        self.assertEqual(len(view['history']),1)
+        self.assertEqual(view['history'][0]['turns'],2)
+        self.assertEqual(self.manager.portfolio(self.portfolio,follow,view=key)['selected'],child)
+        reopened=pm.Manager(self.data,Inline()).portfolio(self.portfolio,view=key)
+        self.assertEqual(reopened['thread'],view['thread'])
+        self.assertEqual(reopened['selected'],child)
+        state=pm.sprints.load(self.data)
+        for b in state['boards'][:2]:
+            payload=execution.payload(state,b['team'],dict(kind='sprint_chat',id=b['id'],version=child))
+            self.assertEqual(payload['prior_turns'],[dict(question=self.ask['question'],your_reply='private '+b['team'])])
+            self.assertTrue(payload['read_only'])
+            self.assertFalse(payload['release'])
+            b['execution']['messages'][child].update(reply='Owner',answered=pm.stamp())
+        ctx=pm.portfolio_context(state,child,state['portfolio_chat'][child],self.portfolio)
+        self.assertIn('No confirmed dependency',ctx['prior_turns'][0]['assessment'])
+        self.assertNotIn('private beta',json.dumps(ctx['prior_turns']))
+        with self.assertRaises(ValueError):
+            self.manager.portfolio(self.portfolio,dict(follow,token='d'*24,question='Unrelated'),view=key)
+
+    def test_forecast_history_names_and_simulations(self):
+        key=self.submit()
+        state=pm.sprints.load(self.data)
+        self.portfolio['teams'][0].update(designed=True,named=[dict(name='Member 1',role='Ava'),dict(name='Member 2',role='Ava')])
+        self.portfolio['teams'][1].update(designed=True,named=[dict(name='Member 1',role='Sam')])
+        for b in state['boards'][:2]:
+            x=b['execution']
+            x['messages'][key].update(reply='Member 1 checked with Member 2',answered=pm.stamp())
+            x['inbound']={'x':dict(text='Check '+b['team']+' secret=REMOVE')}
+            x['decision_register']={'x':dict(ref='D-demo',state='simulated',events=[
+                dict(detail='Member 1 approved for test',state='simulated',origin='Founder',at='2025')]),
+                'y':dict(ref='D-open',state='open',events=[])}
+        ctx=pm.portfolio_context(state,key,state['portfolio_chat'][key],self.portfolio)
+        a=ctx['teams']['balpha']
+        self.assertEqual(a['report'],'Ava checked with Ava · 2')
+        self.assertEqual(ctx['teams']['bbeta']['report'],'Sam checked with Member 2')
+        self.assertEqual([r['state'] for r in a['decision_history']],['simulated','open'])
+        self.assertEqual(a['decision_history'][0]['events'][0]['origin'],'Founder')
+        self.assertNotIn('REMOVE',json.dumps(ctx))
+        self.assertNotIn('Check beta',json.dumps(a))
+        self.assertEqual(state['boards'][0]['execution']['messages'][key]['reply'],'Member 1 checked with Member 2')
+        result=dict(summary='Review',evidence='Record only',next='Confirm',sources=['balpha','bbeta'],
+                    sections=[dict(title='Outstanding decisions',items=['Verify date']),dict(title='Empty',items=[])])
+        self.assertEqual(pm.assessment_result(result,result['sources'],ctx)['sections'],result['sections'][:1])

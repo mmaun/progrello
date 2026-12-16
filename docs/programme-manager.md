@@ -1,4 +1,4 @@
-# AI Programme Manager V2
+# AI Programme Manager V2.1
 
 The optional manager reviews incoming PO reports in active sprints. A delivery failure can mention an old approval without asking for a new one. The manager compares each report with same-sprint evidence. It can ask verified members for facts and send their replies back to the PO under your delegation policy.
 
@@ -102,7 +102,11 @@ Open an active sprint and expand **Daily brief** for the current board outlook, 
 
 Choose **Ask Progrello** in the portfolio navigation, select active sprints and ask a read-only question. Each selected PO receives the same question and their own sprint context. Include only text suitable for all selected teams. The Programme Manager compares the independent answers with available board, backlog and roadmap evidence. You see one consolidated answer. For delivery forecasts, expand **Risks and recovery plan** for threatened stories, staffing constraints and suggested next steps.
 
-**Chat history** reopens saved questions and answers. Each new question starts a fresh enquiry. **Reassess** compares the existing reports with the current boards without asking the POs again. Check approval claims against the sprint decision register because the portfolio comparison does not include the full decision history.
+**Chat history** reopens the saved conversation. **Send follow-up** uses the same selected sprint boards, including after a reload. Changing the selection or choosing **New chat** starts a separate conversation. **Reassess** compares the latest answer with current boards using existing PO reports.
+
+The Programme Manager receives the selected sprints’ decision registers, including dated events, local preparation receipts and planning choices. The model receives redacted excerpts and up to six earlier questions and assessments. Each PO receives only prior questions and its own replies from the same paired channel. Long exchanges may be shortened to fit. Earlier messages and simulated outcomes cannot authorise operations. Consult the original decision record before acting on a disputed or expired approval.
+
+Team labels are resolved for display without changing the connection keys. Older summaries with ambiguous member numbers do not identify a person unless a unique match is available. New briefings group the findings and next steps under short headings.
 
 If a connection drops, keep the tab open while the planner reconnects. If delivery remains unconfirmed, retry the unchanged question with the same team selection in that tab. The planner uses the same request identifier to avoid a duplicate.
 

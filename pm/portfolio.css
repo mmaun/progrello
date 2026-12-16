@@ -34,7 +34,6 @@ header { grid-column: 1 / -1; background: var(--bg2); border-bottom: 1px solid v
 .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 26px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 710; font-size: 17px; color: var(--text); }
 .brand:hover { color: var(--teal); text-decoration: none; }
-.logo { display: block; flex: none; }
 .fresh { color: var(--mut); font-size: 12px; font-variant-numeric: tabular-nums; }
 nav { background: var(--bg2); border-right: 1px solid var(--line); padding: 24px 13px; }
 nav a { display: block; border-inline-start: 2px solid transparent; border-radius: 6px; padding: 9px 13px; margin-bottom: 3px; color: var(--mut); white-space: nowrap; }
@@ -851,3 +850,7 @@ main{padding-top:26px}
  #nav .strategy-picture{display:grid}
 }
 @media(max-width:720px){.as-of{display:block;color:var(--mut);margin-top:5px}}
+
+.brand .logo{display:block;width:clamp(112px,15vw,156px);height:auto;flex:none}
+.brand .logo-light,:root[data-mode=light] .brand .logo-dark{display:none}
+:root[data-mode=light] .brand .logo-light{display:block}

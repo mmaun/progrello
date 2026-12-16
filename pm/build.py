@@ -11,6 +11,7 @@ from ceremony_schedule import apply_overrides, generate, iso_date, load_team_set
 from pi_planning import published_calendar, read_runs
 import prompt_repository as prompts
 import team_design
+import branding
 
 
 def load(name, default):
@@ -61,7 +62,7 @@ def calendar_schedule(team_ids, team_settings=None):
     return resolve_team_clashes(published_calendar(calendar, runs), schedule, team_settings, today, team_ids, runs)
 
 
-PTEMPLATE = open(os.path.join(WS, "pm", "portfolio.tpl.html")).read()
+PTEMPLATE = branding.embed(open(os.path.join(WS, "pm", "portfolio.tpl.html")).read())
 
 
 PORTFOLIO_CSS = open(os.path.join(WS, "pm", "portfolio.css")).read()

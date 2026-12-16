@@ -47,3 +47,5 @@ assert.equal(options("Ask @qa").people[1].name,"QA · 2");
 assert.equal(options("Ask @QA and @wri").people[0].key,"Member 10");
 assert.equal(options("x@example.com"),null);
 assert.equal(options("@QA",other).people.length,0);
+assert.equal(a.text('Members 2 and 3'), 'QA and QA · 2');
+assert.equal(a.text('Members 2–3'), 'QA, QA · 2');

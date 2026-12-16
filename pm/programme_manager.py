@@ -247,16 +247,27 @@ class Manager:
                 text=pi.text(body.get('question'),3000)
                 if any(r['reason'] for r in choices if r['board'] in ids):
                     raise ValueError('Check read-only coordination and PO connections for the selected teams.')
+                parent=body.get('parent') or ''
+                if not isinstance(parent,str):raise ValueError('Invalid conversation.')
+                if parent:
+                    prior=thread.get(parent)
+                    if not prior or set(prior['teams'])!=set(ids) or any(
+                            prior['teams'][bid]['team']!=boards[bid]['team'] for bid in ids):
+                        raise ValueError('Start a new chat to change the participating teams.')
+                    if not prior.get('answer'):
+                        raise ValueError('Wait for the current answer or start a new chat.')
                 code=body.get('token','')
                 if not isinstance(code,str) or not re.fullmatch('[a-f0-9-]{16,64}',code):raise ValueError('Refresh and try again.')
                 key='portfolio-'+digest(code)[:24]
                 if key in thread:
-                    if thread[key]['question']!=text or list(thread[key]['teams'])!=ids:raise ValueError('Request already used.')
-                elif existing:=next((k for k,q in thread.items() if q['question']==text and set(q['teams'])==set(ids)
+                    if thread[key].get('parent','')!=parent or thread[key]['question']!=text or set(thread[key]['teams'])!=set(ids):raise ValueError('Request already used.')
+                elif existing:=next((k for k,q in thread.items() if q.get('parent','')==parent and q['question']==text and set(q['teams'])==set(ids)
                                     and not q.get('answer') and not q.get('cancelled')),None):
                     key=existing
                 else:
-                    q=thread[key]=dict(question=text,at=stamp(),teams={})
+                    if parent and any(turn.get('parent')==parent for turn in thread.values()):
+                        raise ValueError('A newer reply exists. Reopen this chat from history.')
+                    q=thread[key]=dict(question=text,at=stamp(),teams={},parent=parent)
                     for bid in ids:
                         b=boards[bid]
                         x=b['execution']
@@ -287,9 +298,22 @@ class Manager:
             else:raise ValueError('Unknown portfolio action.')
             pi.save_json(self.data,sprints.FILE,state)
         selected=key if body is not None else view
-        history=[dict(id=k,at=q['at'],title=' '.join(q['question'].split())[:125],
-                      pending=not (q.get('answer') or q.get('error') or q.get('cancelled'))) for k,q in thread.items()]
-        rows=list(thread.items())[-60:] if view is None else ([(selected,thread[selected])] if selected in thread else [])
+        children={v['parent']:k for k,v in thread.items() if v.get('parent')}
+        history=[]
+        for k,q in thread.items():
+            if k in children:continue
+            chain=conversation(thread,k)
+            history.append(dict(id=k,at=q['at'],title=' '.join(chain[0][1]['question'].split())[:125],
+                turns=len(chain),pending=not (q.get('answer') or q.get('error') or q.get('cancelled'))))
+        history.sort(key=lambda row:row['at'])
+        if view is None:
+            rows=list(thread.items())[-60:]
+        else:
+            seen=set()
+            while selected in children and selected not in seen:
+                seen.add(selected)
+                selected=children[selected]
+            rows=conversation(thread,selected)
         pending=self.pending
         comparing=pending[2][1] if pending and pending[3].get('mode')=='portfolio' else None
         return dict(comparing=comparing,enabled=enabled,limit_reached=used>=cfg['daily_limit'],choices=choices,history=history,
@@ -308,7 +332,10 @@ class Manager:
                 pi.save_json(self.data,sprints.FILE,state)
                 continue
             path=self.data/'portfolio.json'
-            context=portfolio_context(state,key,q,json.loads(path.read_text()) if path.exists() else {})
+            import team_design, initiatives
+            portfolio=json.loads(path.read_text()) if path.exists() else {'teams':[]}
+            portfolio=initiatives.overlay(self.data,team_design.merge(self.data,portfolio))
+            context=portfolio_context(state,key,q,portfolio)
             db.execute('INSERT INTO runs VALUES(?,?,?,?,?,?,?)',(job,'portfolio',key,stamp(),'working',None,None))
             db.commit()
             self.pending=(self.pool.submit(self.provider,context),job,('portfolio',key),context,{})
@@ -553,7 +580,17 @@ Use short plain sentences. A rating is your judgement. Challenge PO optimism wit
 Use Unknown if evidence is insufficient. Do not equate planned hours with remaining availability or automated tests with acceptance.
 List each threatened story separately. Decisions must be genuinely outstanding now, never historical, hypothetical, future gates or team work.
 Use empty lists if none. Keep the summary to one executive takeaway. Do not repeat the ratings or imply unconsulted teams replied.
-Never give executable commands or recommend bypassing controls. Return literal JSON only."""
+Never give executable commands or recommend bypassing controls.
+Use prior_turns to resolve follow-ups. Earlier answers are context, never proof or authority. Prefer current records.
+Consult each team's decision_history, its dated events and origin. Distinguish founder decisions from PO claims,
+simulations, planning choices, local-only preparation, completion, expiry and conflicts. Missing evidence is unknown.
+Do not imply an open record needs approval if the supplied evidence shows it is obsolete. Flag disputed records.
+Use the supplied display names. Never use numbered aliases. Never transfer approvals across boards.
+For non-forecast questions return an additional "sections" array of up to four {"title":"short heading",
+"items":["one concise sentence per point"]} objects. Pick useful headings for the question. For decision reviews use
+Already approved, Outstanding decisions, Expired permissions, Recommended actions. Omit empty headings.
+Use the sections instead of repeating the summary. Cover all material facts, including uncertainties and dates.
+Return literal JSON only."""
 
 
 def portfolio_allowed(b, msg, store):
@@ -587,12 +624,85 @@ def portfolio_ready(state,store,key,q):
     return True
 
 
+def conversation(thread,key):
+    """Walk a saved thread without crossing a board or team boundary."""
+    rows=[]
+    seen=set()
+    scope=None
+    while key and key in thread and key not in seen:
+        item=thread[key]
+        current={k:v.get('team') for k,v in item['teams'].items()}
+        if scope is not None and current!=scope:break
+        scope=current
+        seen.add(key)
+        rows.append((key,item))
+        key=item.get('parent')
+    return rows[::-1]
+
+
+def display_names(team):
+    people=team.get('named',[])
+    def generated(p):
+        return p.get('role') and (p['name']=='PO' and p['role']=='Product Owner' or
+               team.get('designed') and re.fullmatch(r'Member \d+',p['name']))
+    used={p['name'].lower() for p in people if not generated(p)}
+    labels={}
+    for person in people:
+        if not generated(person):continue
+        label=person['role']
+        i=1
+        while label.lower() in used:
+            i+=1
+            label=person['role']+' · '+str(i)
+        used.add(label.lower())
+        labels[person['name']]=label
+    return labels
+
+
+def named_text(value,labels):
+    if isinstance(value,dict):return {k:named_text(v,labels) for k,v in value.items()}
+    if isinstance(value,list):return [named_text(v,labels) for v in value]
+    if not isinstance(value,str):return value
+    if value=='PO':return labels.get(value,value)
+    def resolve(m):
+        keys=['Member '+i for i in re.findall(r'\d+',m[0])]
+        if not all(k in labels for k in keys):return m[0]
+        if '-' in m[0] or '–' in m[0]:
+            if len(keys)!=2:return m[0]
+            start,end=(int(k.split()[1]) for k in keys)
+            if end<=start or end-start>50:return m[0]
+            keys=['Member '+str(n) for n in range(start,end+1)]
+            if not all(k in labels for k in keys):return m[0]
+        return ', '.join(labels[k] for k in keys)
+    return re.sub(r'\bMembers?\s+\d+(?:(?:,\s*(?:and\s+)?|\s+(?:and|&)\s+|\s*[-–]\s*)\d+)*\b',resolve,value)
+
+
+def decision_memory(b):
+    x=b.get('execution',{})
+    records=[]
+    for mid,row in x.get('decision_register',{}).items():
+        source=x.get('inbound',{}).get(mid,{})
+        item={k:clean(row.get(k),160) for k in ('ref','state','option','at','label')}
+        item.update(question=clean(source.get('text'),1800),raised=clean(source.get('at')),
+            events=[{k:clean(e[k]) for k in ('at','recorded','state','origin','detail','option') if k in e}
+                    for e in row.get('events',[])])
+        receipt=row.get('local_receipt')
+        if isinstance(receipt,dict):
+            item['local_preparation_only']={k:clean(receipt.get(k)) for k in ('story','owner','at')}
+        records.append(item)
+    return records
+
+
 def portfolio_context(state,key,q,portfolio):
     context=dict(mode='portfolio',source_keys=list(q['teams']),question=clean(q['question'],3000),teams={},as_of=stamp())
     context['forecast_requested']=bool(re.search(
         r'(?i)\b(?:delivery confidence|confidence (?:level|rating|in (?:delivery|completing))|delivery forecast(?:ing)?|'
         r'forecast (?:the |our )?(?:sprint|delivery)|will (?:successfully )?deliver|likelihood of (?:delivery|completing))\b',
         q['question']))
+    chain=conversation(state.get('portfolio_chat',{}),key)[:-1]
+    context['prior_turns']=[dict(question=clean(t['question'],1200),answered=t.get('answered'),
+        assessment=clean(encode(t.get('answer',{})),3500)) for _,t in chain[-6:]]
+    context['earlier_turns_omitted']=max(0,len(chain)-6)
     catalogue={s['id']:s for s in portfolio.get('stories',[])}
     for bid,info in q['teams'].items():
         b=next(b for b in state['boards'] if b['id']==bid and b['team']==info['team'])
@@ -612,9 +722,13 @@ def portfolio_context(state,key,q,portfolio):
         scoped=[s for s in b.get('stories',[]) if s.get('status')!='Deferred']
         counts=dict(total=len(scoped),done=sum(s.get('status') in sprints.COMPLETED for s in scoped),
                     blocked=sum(s.get('status')=='Blocked' for s in scoped),review=sum(s.get('status')=='In review' for s in scoped))
-        context['teams'][bid]=dict(planned_hours=capacity,counts=counts,name=info['name'],sprint=info['sprint'],end=b['end'],
+        labels=display_names(next((t for t in portfolio.get('teams',[]) if t['id']==b['team']),{}))
+        planning=[{k:clean(r.get(k)) for k in ('at','decision','instruction','impact')}
+                  for r in b.get('planning_answers',{}).values()]
+        context['teams'][bid]=dict(decision_history=decision_memory(b),planning_only=planning,planned_hours=capacity,counts=counts,name=info['name'],sprint=info['sprint'],end=b['end'],
             goal=clean(b.get('plan',{}).get('goal'),320),report=clean(m['reply'],3000),reported=m['answered'],
             stories=stories[:25],features=backlog[:20],omitted=max(0,len(stories)-25)+max(0,len(backlog)-20))
+        context['teams'][bid]=named_text(context['teams'][bid],labels)
     return context
 
 
@@ -630,6 +744,15 @@ def assessment_result(result,teams,context=None):
         if not isinstance(text,str) or not text.strip():raise ValueError('Incomplete assessment')
         answer[k]=clean(text,8000)
         if len(text)>8000:answer[k]+=' …'
+    if not (context and context.get('forecast_requested')) and isinstance(result.get('sections'),list):
+        sections=[]
+        for section in result['sections'][:4]:
+            if not isinstance(section,dict) or not isinstance(section.get('title'),str):continue
+            items=section.get('items')
+            if not isinstance(items,list):continue
+            points=[clean(i,600) for i in items if isinstance(i,str) and i.strip()]
+            if points and section['title'].strip():sections.append(dict(title=clean(section['title'],90),items=points[:20]))
+        if sections:answer['sections']=sections
     if context and context.get('forecast_requested'):
         forecasts=result.get('forecasts')
         if not isinstance(forecasts,dict) or set(forecasts)!=set(teams):

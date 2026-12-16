@@ -1,4 +1,5 @@
 """Exercise the same startup and browser login users get in a fresh download."""
+import base64
 import http.client
 from contextlib import closing
 import json
@@ -31,6 +32,10 @@ with tempfile.TemporaryDirectory() as folder:
         session = {"Cookie": headers["Set-Cookie"].split(";")[0]}
         code, _, html = get("/", session)
         assert code == 200 and b"Community rooms" in html
+        assert b'__BRAND_' not in html
+        assert b'rel="icon" type="image/x-icon"' in html and b'rel="apple-touch-icon"' in html
+        for name in ("progrello-logo-dark.svg", "progrello-logo-light.svg", "favicon.ico", "apple-touch-icon-180x180.png"):
+            assert base64.b64encode((base / "pm" / "brand" / name).read_bytes()) in html
         code, _, data = get("/api/pi/sprints?team=studio", session)
         assert code == 200 and json.loads(data)["boards"] == []
         print("Demo startup, private login, dashboard and sprint API passed")

@@ -635,7 +635,7 @@ class Dispatcher:
             for event in jobs:
                 session_brief=sessions.linked(state,team['id'],event['id']) if event.get('session') else None
                 eid = event_id(event)
-                if event['kind']=='sprint_chat' and not self.active:
+                if event['kind']=='sprint_chat' and not event.get('v3') and not self.active:
                     review_board,review_msg=execution.locate(state,team['id'],event)
                     if review_msg.get('risk_day') or review_msg.get('portfolio_for'):
                         import followup, sqlite3
@@ -689,7 +689,7 @@ class Dispatcher:
                 if not self.active and record.get('exhausted') and eid not in self.parallel and event['kind'] in execution.KINDS:
                     try:board,cycle=execution.locate(state,team['id'],event)
                     except (ValueError,KeyError,IndexError,StopIteration):continue
-                    if sprint_recovery.isolate(board,event,cycle,record):
+                    if not event.get('v3') and sprint_recovery.isolate(board,event,cycle,record):
                         pi.save_json(data,sprints.FILE,state)
                         return
                 if not self.active and (eid in self.parallel or record.get('exhausted') or time.time()<record.get('next',0)):
@@ -713,8 +713,8 @@ class Dispatcher:
                             current_board,record_for_job=execution.locate(state,team['id'],event)
                             if event['kind']=='auto_plan' and record.get('attempts'):
                                 payload['validation_feedback']='Use only supplied candidates, exact owner, valid dates and required gap for revisions. Instructions must be plain sentences without semicolons, shell syntax or remote actions.'
-                            owned={s['id'] for s in payload['stories']}
-                            payload['pull_requests']=[] if payload.get('task','').startswith(('Read-only dependency enquiry','Independent read-only portfolio enquiry')) else [pr for pr in planning_tools.evidence(Path(data),team['id'],current_board)['pull_requests'] if pr['story'] in owned]
+                            owned={s['id'] for s in payload['stories'] if 'id' in s}
+                            payload['pull_requests']=[] if event.get('v3') or payload.get('task','').startswith(('Read-only dependency enquiry','Independent read-only portfolio enquiry')) else [pr for pr in planning_tools.evidence(Path(data),team['id'],current_board)['pull_requests'] if pr['story'] in owned]
                             if 'task' in payload:payload['task']+=' Check timestamps. Stale pull request data is historical only.'
                         elif event['kind']=='staffing':
                             payload=team_capacity.staffing_job(session_brief,survey_board)
@@ -784,6 +784,12 @@ class Dispatcher:
                                                   'If they require a decision or source update, identify the owner and exact decision in reason.')
                         else:
                             payload = prepare(team,event,runs,state,context)
+                            if event['kind'] in ('brief','consolidate'):
+                                import programme_v3
+                                learned=programme_v3.metrics(state,team['id'])
+                                if learned['completed'] or learned['hour_samples'] or learned['blocked_story_days']:
+                                    payload['past_delivery']=learned
+                                    payload['task']=payload.get('task','')+' Use past_delivery as historical evidence only. Consider review buffer days and actual-to-estimated hours ratio. Do not change dates, scope or authority.'
                         if event['kind']=='consolidate':
                             brief=sprints.find(state['briefs'],event['id'])
                             payload['updates']=brief.get('founder_updates',[])
@@ -824,10 +830,14 @@ class Dispatcher:
                             payload['verified_evidence']=planning_tools.evidence(Path(data),team['id'],board)
                         if event['kind'] in authority.EVENTS and target and target.get('provider','claude')!='claude':
                             if any(authority.policies(authority.load(Path(data)),team['id'],event['id'])):target=None
-                        if (event['kind'] in execution.autonomy.KINDS+handoffs.KINDS+('po_link','peer_review') or (event['kind']=='sprint_chat' and (payload.get('channel_sync') or execution.locate(state,team['id'],event)[1].get('portfolio_for') or execution.locate(state,team['id'],event)[1].get('check_match')))) and target and target.get('provider','claude')!='claude':
+                        if (event.get('v3') or event['kind'] in execution.autonomy.KINDS+handoffs.KINDS+('po_link','peer_review') or (event['kind']=='sprint_chat' and (payload.get('channel_sync') or execution.locate(state,team['id'],event)[1].get('portfolio_for') or execution.locate(state,team['id'],event)[1].get('check_match')))) and target and target.get('provider','claude')!='claude':
                             target=None
                         if not target or target.get('provider','claude')=='claude':
                             info,problem=verified_route(target,team['id'],assigned)
+                            if not problem and event.get('v3'):
+                                import programme_v3
+                                if not programme_v3.can_send(Path(data),state,current_board,record_for_job,info['reference']):
+                                    problem='Coordination paused or pairing changed'
                             if not problem and event['kind'] in ('sprint_chat','recap') and payload.get('decision_register'):
                                 channel=current_board['execution'].get('channel',{})
                                 if channel.get('reference')==info['reference'] and channel.get('role')==assigned:
@@ -854,7 +864,7 @@ class Dispatcher:
                                 elif event['kind'] in ('auto_plan','sprint_chat','auto_review') and ch.get('reference') and (assigned!=ch['role'] or info['reference']!=ch['reference']):
                                     problem='PO pairing changed'
                                 elif ch and payload.get('task') and (not ch.get('report_session') or not ch.get('offline')):
-                                    if not (record_for_job.get('portfolio_for') or record_for_job.get('risk_day') or record_for_job.get('dependency_from') or record_for_job.get('dependency_to')):
+                                    if not (event.get('v3') or record_for_job.get('portfolio_for') or record_for_job.get('risk_day') or record_for_job.get('dependency_from') or record_for_job.get('dependency_to')):
                                         payload['task']+=po_channel.reminder(current_board,target,assigned,info['reference'])
                             if not problem and event['kind']=='po_link':
                                 ch=execution.locate(state,team['id'],event)[1]
@@ -910,6 +920,7 @@ class Dispatcher:
                                 if event['kind'] in handoffs.KINDS:protocol=po_protocol(config,payload)
                                 if event['kind']=='peer_review':protocol=po_protocol(config,payload)
                                 if event['kind']=='local_work':protocol='Isolated local assignment only. Follow the terminal notice. No remote operations.'
+                                if event.get('v3'):protocol=programme_v3.RULE
                                 payload=dict(operation='terminal',member=assigned,team=team['id'],kind='po_report' if event['kind']=='po_link' and payload.get('report_only') else event['kind'],
                                     board=event['id'],round_id=handoffs.round_id(event,eid,record),bound_id=info['reference'],
                                     response_protocol=protocol,payload=payload)
@@ -975,6 +986,11 @@ class Dispatcher:
                     elif event['kind'] in execution.KINDS:
                         if event['kind']=='auto_plan':
                             execution.autonomy.validate_plan(answer,record.get('expected_receipt'))
+                        if event.get('v3'):
+                            import programme_v3
+                            board,job=execution.locate(state,team['id'],event)
+                            if not programme_v3.can_send(Path(data),state,board,job,job['pin']):
+                                job['cancelled']=True
                         execution.accept(state,team['id'],event,answer,runs)
                         if event['kind'] in ('sprint_chat','recap') and record.get('decision_binding'):
                             execution.decision_sync.apply_reply(execution.locate(state,team['id'],event)[0],record,answer)

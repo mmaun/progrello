@@ -18,6 +18,8 @@ function founderContext(card){
   let next=local?"The PO can check the story and owner. Progrello will apply your policy.":"Ask the PO what needs your approval, or decline this request.";
   let question="What is blocked, what do you recommend and what exactly do you need me to approve?";
   if(card.checking)return {owner,title:"Checking earlier approval",context:card.reason,next:"Waiting for PO evidence.",question:"Which earlier approval is still unverified?"};
+  if(card.confirmation?.member)return {owner,title:card.confirmation.label==="Approve one read"?"One-time handover read":"Local review and offline tests",context:text,
+    next:"Confirm the scope to send this decision to the PO.",question:"What access is needed and what remains on hold? No approval granted."};
   if(card.confirmation||/\brerun\b/i.test(text)&&/\bdev rehearsal from #/i.test(text)&&["message","history"].includes(card.kind))return {owner,title:card.kind==="history"?"Development rehearsal":"Approve development rehearsal",context:card.confirmation?.scope||first,
     next:card.confirmation?"Review the exact scope before confirming.":"Confirm the latest scope with the PO.",question:"What does this development rehearsal verify and what would stop it? No approval granted."};
   if(card.kind==="plan")return {owner,title:push?"Review the requested push":"Review the PO’s question",
@@ -86,6 +88,12 @@ function sprintActivity(b,today){
     if(issue&&!/Awaiting reply|Message submitted|Checking enrolled|Terminal replied/.test(issue))return row("Waiting",issue,"hold");
     if(queued&&c.phase==="waiting")return row("Held",c.decision||c.next||title,"hold");
     if(queued||ask&&!ask.reply)return row(issue?(ask?.preparation&&!queued?"Prep requested":"Assigned"):"Queued",title,"review");
+    const flow=b.review_flow?.filter(f=>f.recipient===name).sort((a,b)=>String(b.updated).localeCompare(String(a.updated)))[0];
+    if(flow&&name!=="PO"){
+      if(flow.findings)return row("Evidence reviewed",flow.title,"review");
+      if(flow.stage==="Assigned · awaiting reply"||flow.stage==="Awaiting reply")return row("Assigned",flow.title,"review");
+      if(flow.stage==="Independent review off")return row("Held",flow.stage,"hold");
+    }
     if(name==="PO"||b.allocation?.some(p=>p.name===name&&p.status==="Coordinator"))return row(c?.phase==="auto_plan"?"Coordinating":c?.phase==="auto_review"?"Reviewing":"Monitoring",c?.phase==="waiting"?"Next check automatic":"Sprint delivery","review");
     if(ask?.handover&&ask.reply)return row("Handover sent",title,"review");
     if(ask?.packet&&ask.reply)return row("Reviewer replied",title,"review");
@@ -196,6 +204,19 @@ function sprintFeed(b,brief,standups=[]){
     }
     add(id,m.at,"PO",m.text,({update:"Update",decision:"Reported decision",question:"Question",blocker:"Blocker"})[m.kind],"",m.kind==="update"&&!/^to\s*:/i.test(m.text)&&/\b(sprint|progress|on track|behind)\b/i.test(m.text));
 
+  }
+  for(const [id,m] of Object.entries(x.messages||{})){
+    if(m.contact_check)add(id+"check",m.answered,"Progrello",m.contact_check.stage,"Coordination");
+    for(const [key,f] of Object.entries(m.followups||{})){
+      const topic=b.stories?.find(s=>s.id===f.story)?.title||"Sprint follow-up";
+      add(id+key,m.answered,"Progrello",named(f.member,topic)+" · "+f.stage,"Coordination");
+      if(f.reply)add(id+key+"reply",f.received,f.member,f.reply,"Team reply");
+      if(f.summary)add(id+key+"po",f.reported,"PO",f.summary,"Follow-up");
+    }
+  }
+  for(const f of b.review_flow||[]){
+    add("flow"+f.revision,f.updated||f.at,"Progrello",named(f.recipient||f.owner,f.title)+" · "+f.stage,
+        "Review handover",lines(f.summary,f.findings));
   }
   for(const [id,m] of Object.entries(x.status_requests||{}))
     add(id,m.at,"You",m.text,"Sprint check-in");
@@ -1326,7 +1347,7 @@ function sprintWorkspace(team,requested){
       <p>${display(c.advice.summary)}</p><p class="decision-next">${display(c.advice.next)}</p>`:
       `<p>${display(brief.context)}</p>
       <p class="decision-next">${display(c.attention?outcomeLabel(c.attention)+" · Review the remaining decision.":brief.next)}</p>`}
-      ${c.confirmation?`<p>${display(c.confirmation.scope)}</p>`:""}
+      ${c.confirmation?.member?`<small>One time · Sent to the PO · No automatic execution</small>`:c.confirmation?`<p>${display(c.confirmation.scope)}</p>`:""}
       ${c.kind==="message"?`<details class="decision-source" data-live-key="source-${esc(c.id)}"><summary>Original PO message</summary><p>${display(c.text)}</p></details>`:""}
       ${c.advice?.sources?.length?`<details><summary>Supporting records · ${c.advice.sources.length}</summary>${c.advice.sources.map(s=>`<p><small>${esc(s.type)} · ${esc((s.at||"").slice(0,10))}</small><br>${display(s.text)}</p>`).join("")}</details>`:""}
       ${c.reason&&!c.checking?`<p class="mut">${display(c.reason)}</p>`:""}
@@ -1334,7 +1355,7 @@ function sprintWorkspace(team,requested){
       <div class="row"><button type="button" class="pi-button" data-verdict="record_yes">Approve${c.simulation?" in test":" on record"}</button>
       <button type="button" class="pi-button pi-secondary" data-verdict="record_no">Decline</button>
       <button type="button" class="pi-button pi-secondary" data-verdict="discuss">Discuss</button></div>`:c.lookup||c.simulation?"":`
-      <div class="row">${c.confirmation?`<button type="button" class="pi-button" data-verdict="confirm_scope">Approve dev rehearsal…</button>`:""}${c.kind==="policy"?'<button type="button" class="pi-button" data-verdict="approve">Approve once</button>':c.can_assess?'<button type="button" class="pi-button" data-verdict="assess">Ask PO to check</button>':""}
+      <div class="row">${c.confirmation?`<button type="button" class="pi-button" data-verdict="confirm_scope">${esc(c.confirmation.label||"Approve dev rehearsal")}…</button>`:""}${c.kind==="policy"?'<button type="button" class="pi-button" data-verdict="approve">Approve once</button>':c.can_assess?'<button type="button" class="pi-button" data-verdict="assess">Ask PO to check</button>':""}
       <button type="button" class="pi-button pi-secondary" data-verdict="decline">Decline</button>
       <button type="button" class="pi-button pi-secondary" data-verdict="discuss">Discuss</button></div>${c.kind==="plan"?"":resolutionForm(b,c)}`}</details>`;}).join("");
     return `<div class="po-decisions" aria-label="Founder decisions">
@@ -1726,6 +1747,10 @@ function sprintWorkspace(team,requested){
         const current=data.boards.find(b=>b.id===requested)?.decision_cards?.find(c=>c.id===request&&c.revision===revision);
         const approval=current?.confirmation;
         if(!approval)return;
+        if(approval.member){
+          if(!confirm(approval.label+"?\n\n"+approval.scope+"\n\nOriginal PO request\n"+current.text+"\n\nSend this decision to the PO? This does not start tests or change standing permissions."))return;
+          refresh({team:team.id,board:requested,action:"po_decision",decision,request,revision,phrase:approval.phrase});return;
+        }
         const phrase=prompt("Send this one-time decision to the PO?\n\n"+approval.scope+"\n\nOriginal request\n"+current.text+"\n\nType exactly: "+approval.phrase);
         if(phrase===null)return;
         if(phrase!==approval.phrase){$("#spError").textContent="Confirmation did not match. Nothing sent.";return}

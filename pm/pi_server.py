@@ -17,6 +17,7 @@ import webbrowser
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 import build
+import remote_access
 import team_design
 import initiatives
 import team_manage
@@ -140,19 +141,28 @@ class Handler(BaseHTTPRequestHandler):
         return sprints.mailbox(DATA,team,owner,body,context)
 
     def dispatch(self, write):
-        if self.headers.get("Host") != self.server.host:
-            return self.reply(403, {"error": "Use the local dashboard address."})
         url = urlsplit(self.path)
+        remote = self.headers.get_all("Host") != [self.server.host]
+        if remote:
+            access = getattr(self.server, "remote", None)
+            if not access:
+                return self.reply(403, {"error": "Use the local dashboard address."})
+            if not access.gate(self, url, write):
+                return
+        elif any(k.lower().startswith(("tailscale-", "x-forwarded-", "forwarded")) for k in self.headers):
+            return self.reply(403, {"error": "Direct local access required."})
         if url.path in ("/", "/index.html") and not write:
             key = parse_qs(url.query).get("key", [""])[0]
-            if key.isascii() and secrets.compare_digest(key, self.server.key):
+            if not remote and key.isascii() and secrets.compare_digest(key, self.server.key):
                 return self.deliver(303, b"", "text/plain", [
                     ("Location", "/#/teams"), ("Set-Cookie",
                      f"pi_founder_{self.server.server_port}={self.server.session}; Path=/; HttpOnly; SameSite=Strict"),
                 ])
-            if not self.founder():
+            if not remote and not self.founder():
                 return self.deliver(403, b"Open the dashboard from the local PI Planning launcher.", "text/plain")
             html = (BASE.parent / "dashboard" / "index.html").read_bytes()
+            if remote:
+                html = html.replace(b"/*__REMOTE__*/false", b"true")
             teams = team_design.merge(DATA, json.loads((DATA / "portfolio.json").read_text(encoding="utf-8")))["teams"]
             html = html.replace(b"/*__TEAM_LIST__*/null", json.dumps(teams).replace("<",r"\u003c").encode())
             return self.deliver(200, html, "text/html; charset=utf-8")
@@ -164,8 +174,12 @@ class Handler(BaseHTTPRequestHandler):
             bearer = self.headers.get("Authorization", "").removeprefix("Bearer ")
             if not bearer or self.headers.get("Origin"):
                 return self.reply(403, {"error": "A local inbox token is required."})
-        elif not self.founder() or (write and self.headers.get("Origin") != self.server.url):
+        elif not remote and (not self.founder() or (write and self.headers.get_all("Origin") != [self.server.url])):
             return self.reply(403, {"error": "Open the dashboard with the local PI Planning launcher."})
+
+        if url.path == "/api/pi/remote":
+            action = self.request_data().get("action") if write else "status"
+            return self.reply(200, self.server.remote.configure(action))
 
         if url.path == "/api/pi/team-host.zip" and not write:
             import io, zipfile
@@ -193,6 +207,14 @@ class Handler(BaseHTTPRequestHandler):
                                      parse_qs(url.query).get('view',[None])[0])
             if write:self.server.next_tick=0
             return self.reply(200,dict(result,running=self.server.scheduler_enabled))
+
+        if url.path == "/api/pi/programme-brief":
+            import programme_v3
+            manager=getattr(self.server,'programme',None)
+            if not manager:raise ValueError("Programme Manager unavailable.")
+            result=programme_v3.api(DATA,manager,self.server.scheduler_enabled,self.request_data() if write else None)
+            if write:self.server.next_tick=0
+            return self.reply(200,result)
 
         if url.path == "/api/pi/programme":
             manager=getattr(self.server,'programme',None)
@@ -385,7 +407,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle_request(self, write):
         try:
             self.dispatch(write)
-            if write and self.path != "/api/pi/team-design":
+            if write and urlsplit(self.path).path not in ("/api/pi/team-design", "/api/pi/remote", "/pair"):
                 self.server.next_tick = 0
         except (ValueError, TypeError, KeyError, AttributeError) as error:
             self.reply(400, {"error": str(error) if isinstance(error, ValueError) else "The request fields are incomplete."})
@@ -426,6 +448,7 @@ def main(argv=None):
         server.scheduler_enabled = not args.no_scheduler
         server.scheduler_status = {"active": server.scheduler_enabled}
         server.next_tick = 0
+        server.remote = remote_access.Access(monitor.PRIVATE, server.server_port)
         server.host = f"127.0.0.1:{server.server_port}"
         server.url = "http://" + server.host
         server.key = secrets.token_urlsafe(32)

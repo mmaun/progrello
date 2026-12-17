@@ -164,3 +164,13 @@ If the normal reporting command fails on a same-account team host, Progrello can
 **Sprint → Settings → Team monitoring** controls local checks and the inactivity interval for all sprints on that team. With local execution enabled, defaults are five and thirty minutes. A local check does not call an AI model. New reports, review results and due dependencies can trigger PO coordination. Idle reminders are capped at two per unchanged work state per London day. New evidence can trigger additional coordination and consume model allowance. The existing planner must be running.
 
 Enrolled specialists can prepare planning checklists before their review window. The PO may request availability from enrolled specialists. Independent evidence review requires an agreed support slot and respects its dates. No consultation grants implementation rights or changes story ownership. The sprint conversation shows the replies. Forecasts are recorded separately from commitments. A manager can keep the approved date or explicitly adopt a forecast inside the sprint when execution is idle. Dates outside the sprint require replanning.
+
+## Private remote access
+
+Keep Progrello running on an awake computer. Install Tailscale on the host and your personal device, sign into the same account on both and enable MagicDNS and HTTPS for private Serve. The host needs the Tailscale CLI. A public certificate record will include the computer's DNS name. Leave Funnel off and reserve HTTPS port 443 for Progrello.
+
+1. On the host, open **Settings → Remote Access** and select **Enable private access**. If Tailscale requires administrator consent, enable Serve in Tailscale and retry.
+2. Open the displayed HTTPS address on the second device with Tailscale connected.
+3. On the host select **Pair a device**. Enter the eight-digit code on the second device within five minutes. A code works once and allows five attempts.
+
+Pair only trusted browsers. Each paired browser has founder privileges for 30 days, including the ability to make decisions under the existing approval rules. On the host, **Revoke all** invalidates paired sessions and outstanding codes. **Turn off** also requests removal of the matching Serve route. Check `tailscale serve status` if removal fails. Keep the local `.private` directory confidential and outside version control.

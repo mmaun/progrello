@@ -103,3 +103,14 @@ assert.equal(ctx.founderContext({kind:"history",title:"PO",text:"Founder go need
 const local=ctx.sprintFeed({...b,execution:{messages:{lookup:{note:"Check decision",at,answered:at,local_lookup:true,reply:"Simulated"}}}});
 assert(local.some(m=>m.kind==="Decision history"&&m.who==="Progrello"));
 assert(!local.some(m=>m.who==="PO"));
+const ack=ctx.sprintFeed({stories,execution:{messages:{test:{at,note:"Review?",answered:at,reply:"Requested",followups:{
+  one:{member:"QA",story:"A",stage:"PO received reply",reply:"Received",received:at,reported:at,summary:"Access pending"}
+}}}}},null);
+assert(ack.some(r=>r.who==="QA"&&r.text==="Received"));
+assert(ack.some(r=>r.text.includes("PO received reply")));
+const handover={revision:"e1",title:"Inspect export",recipient:"QA",stage:"Assigned · awaiting reply",updated:at};
+const waitingQA={...b,review_flow:[handover],session_links:[{name:"QA",connected:true}],execution:{autonomy:{enabled:true,cycles:{}}}};
+assert.equal(ctx.sprintActivity(waitingQA,day)[0].label,"Assigned");
+handover.findings="Export is missing a field";
+assert.equal(ctx.sprintActivity(waitingQA,day)[0].label,"Evidence reviewed");
+assert(ctx.sprintFeed(waitingQA,null).some(m=>m.kind==="Review handover"));

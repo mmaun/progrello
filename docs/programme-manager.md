@@ -1,4 +1,34 @@
-# AI Programme Manager V2.1
+# AI Programme Manager V3.1
+
+Open **Overview → Founder briefing** for the current sprint outlook, changes since yesterday morning, outstanding decisions and risks. Expand a team to see recovery steps, handover status and historical delivery measures. The existing local manager records the morning snapshot on its first run after 08:00 London time. It needs to be running. There is no external notification.
+
+### Continuous delivery
+
+For each opted-in sprint, the manager checks for ready work when assignments finish or the board changes. It asks the PO to allocate independent work to available owners. An earlier start requires PO evidence, owner confirmation and a clear schedule. Fixed starts, unresolved dependencies, holds and founder approval gates still apply. The finish date remains unchanged.
+
+Submitted local drafts trigger handover checks. Missing evidence goes back to the original owner. The PO can nominate a verified independent reviewer. When the sprint allows independent evidence review, the reviewer can assess supplied material before the planned review date, subject to their availability. No file reads, test runs or releases are authorised by this feature. The PO receives findings and can return specific gaps to the owner for replanning through the normal execution controls.
+
+The sprint conversation and founder briefing distinguish requests, receipts and evidenced findings. A reply alone cannot complete a story. New revisions invalidate outstanding review requests. The same coordination limits apply across these checks.
+
+### Enable coordination
+
+In **Settings → AI Programme Manager**, enable the manager and clarification. Under **Sprint coordination** choose a sprint and save. Each active sprint needs approved execution, delegation for check-ins and routing, and a verified PO. New sprints start with V3 coordination off. The optional evidence review permission is separate. Switching coordination off cancels pending V3 requests and leaves existing sprint automation unchanged.
+
+- The manager investigates up to two risks per sprint per day, asks the PO for alternatives, checks with the owner and returns evidence to the PO. It can follow up after 90 minutes if still blocked. Board evidence determines closure.
+- The PO can nominate an available teammate for an independent review of supplied evidence. The teammate must confirm capacity first. Hiring, new sessions and changes to story ownership require human action.
+- For the same confirmed dependency on two opted-in sprints, the POs exchange expected dates and readiness, check receipt and propose recovery if needed. Their private replies stay with their own teams.
+- Each sprint can queue up to eight read-only requests per London calendar day within the shared manager limit. Requests use the configured Claude allowance. Spending, pushes, merges, deployments, permissions and scope decisions remain with the founder. A response cannot grant authority.
+- Observations start when monitoring runs. Dated completions, recorded blocks and measured hours inform future planning for the same team. With three or more dated completions the median delay can advance risk warnings by up to seven days. Missing actual hours remain unknown.
+
+### Review requests in sprint chat
+
+Select a teammate with @ and ask them to review an item. Progrello asks the verified teammate to acknowledge the request, estimate timing and identify blockers. The team reply and the PO summary appear in the sprint conversation. This does not grant file access or start testing.
+
+With V3 coordination enabled, the PO can return up to three structured requests per ordinary founder chat reply. Each requires an enrolled member, an open story in the same sprint and a status or review enquiry. When Progrello recognises a promise without those details, it asks the PO once for clarification. If the recipient or story remains unclear it reports the gap. The same member, story and purpose reuse the same exchange within the day. The shared and per-sprint limits still apply.
+
+An explicitly information-only coordination enquiry can move to answered after fresh replies from every requested member and a matching PO receipt. Separate approval requests remain open.
+
+## Programme review
 
 The optional manager reviews incoming PO reports in active sprints. A delivery failure can mention an old approval without asking for a new one. The manager compares each report with same-sprint evidence. It can ask verified members for facts and send their replies back to the PO under your delegation policy.
 

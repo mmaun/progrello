@@ -403,6 +403,8 @@ class Manager:
             briefs={r['id']:r for r in state.get('briefs',[])}
             budget=cfg['daily_limit']-db.execute('SELECT count(*) FROM runs WHERE at>=?',(stamp()[:10],)).fetchone()[0]
             if cfg['clarify'] and state.get('portfolio_chat'):budget=self.assess(db,state,budget)
+            import programme_v3
+            budget=programme_v3.tick(self.data,state,db,budget,bool(cfg['clarify'] and self.dispatcher))
             for b in state['boards']:
                 scope=(b['team'],b['id'])
                 saved={r['key']:r['body'] for r in db.execute('SELECT key,body FROM memory WHERE team=? AND board=?',scope)}
@@ -449,7 +451,7 @@ class Manager:
                     if msg.get('risk_day') and (msg.get('reply') or msg['risk_day']<str(now.date())):
                         db.execute("UPDATE runs SET state=? WHERE id=? AND state='queued'",
                                    ('complete' if msg.get('reply') else 'expired',digest([scope,'risk',msg['risk_day']])))
-                if budget>0 and cfg['clarify'] and followup.risk_check(b,now.date(),self.dispatcher,store):
+                if budget>0 and cfg['clarify'] and not programme_v3.authorised(state,b,store,str(now.date())) and followup.risk_check(b,now.date(),self.dispatcher,store):
                     pi.save_json(self.data,sprints.FILE,state)
                     db.execute('INSERT OR IGNORE INTO runs VALUES(?,?,?,?,?,?,?)',
                                (digest([scope,'risk',str(now.date())]),*scope,stamp(),'queued',None,None))
@@ -462,6 +464,7 @@ class Manager:
                     if mid not in messages or mid in routes or decision_sync.closed(x,mid):continue
                     if row['revision']!=revision(b,mid) and mid not in x.get('manager_cases',{}):continue
                     followup.advance(state,b,mid,json.loads(row['body']),self.dispatcher,manager_rules,now,cfg['clarify'])
+                followup.reconcile_enquiries(b)
                 if before!=digest([x.get('manager_cases'),x.get('decision_register'),x.get('manager_holds')]):
                     pi.save_json(self.data,sprints.FILE,state)
                 todo={}

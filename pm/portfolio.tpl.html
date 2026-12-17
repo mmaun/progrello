@@ -115,6 +115,95 @@ function setAppearance(light){
   $("#appearance").innerHTML=strategyIcon(light?"moon":"sun")+(light?"Dark":"Light");
 }
 function showBrief(){initiativeEditor()}
+function programmeBrief(data){
+  const date=new Date(data.date+"T12:00:00Z").toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"short"});
+  return `<div class="section-title"><h2>Founder briefing</h2><small>${esc(date)}</small></div>
+   ${data.teams.map(b=>{
+     const label=teamLabels(b.team).display,l=b.learning;
+     const title=P.teams.find(t=>t.id===b.team)?.name||b.team;
+     const destination="#/sprints/"+encodeURIComponent(b.team)+"/"+encodeURIComponent(b.id);
+     const change=b.change==null?"":(b.change>0?" +":" ")+b.change+" since yesterday morning";
+     return `<section class="v3-row"><div class="section-title"><a href="${destination}">${esc(title)} · ${esc(b.name)} ↗</a>
+       ${chip(b.outlook,b.outlook==="At risk"?"amber":b.outlook==="Watch"?"slate":"teal")}</div>
+       <small>${b.done} of ${b.total} done · ${b.blocked} blocked${esc(change)}</small>
+       <progress value="${Number(b.done)}" max="${Number(b.total)||1}" aria-label="${esc(title)} delivery"></progress>
+       ${b.priority?`<p>${label(b.priority)}</p>`:""}
+       ${b.open_decisions?`<a href="${destination}">Decisions to review · ${b.open_decisions} ↗</a>`:""}
+       ${b.decisions.map(d=>`<p><strong>Your decision</strong> · ${label(d)}</p>`).join("")}
+       ${b.resolved.map(t=>`<p>Cleared on board · ${label(t)}</p>`).join("")}
+       <details data-v3-board="${esc(b.id)}"><summary>${b.active?"Coordinating":b.enabled?"Coordination paused":"Monitoring only"} · Details</summary>
+        ${b.morning?`<p>Morning snapshot · ${b.morning.done} done · ${b.morning.blocked} blocked · ${esc(b.morning.outlook)}</p>`:""}
+        ${(b.flow||[]).map(f=>`<div class="v3-case"><strong>${label(f.title)}</strong>
+        <small>${label(f.recipient||f.owner)} · ${label(f.stage)}</small>
+        ${f.summary?`<p>${label(f.summary)}</p>`:""}</div>`).join("")}
+        ${b.cases.map(c=>`<div class="v3-case"><strong>${label(c.title)}</strong>
+        <small>${label(c.owner)} · ${label(c.stage)}${c.target?" · Target "+esc(c.target):""}</small>
+        ${c.summary?`<p>${label(c.summary)}</p>`:""}
+        ${c.alternative?`<p>Alternative · ${label(c.alternative)}</p>`:""}
+        ${c.staffing?`<p>${label(c.staffing)}</p>`:""}</div>`).join("")}
+        <b>Delivery history</b>
+        <p>${l.completed?l.late+" late out of "+l.completed+" dated completions":"No dated completions yet"} · ${l.blocked_story_days} blocked story-days</p>
+        ${l.repeated_blockers?`<p>Blocked more than once · ${l.repeated_blockers} stories</p>`:""}
+        ${l.duration_samples?`<p>Median cycle · ${l.observed_days} calendar days from ${l.duration_samples} stories</p>`:""}
+        <p>${l.hour_samples?"Actual effort · "+l.estimate_ratio+"× estimates across "+l.hour_samples+" stories":"Actual hours unavailable"}</p>
+        ${l.buffer?`<p>Earlier warning · ${l.buffer} extra days based on recorded delays</p>`:""}
+       </details></section>`;
+   }).join("")||"<p>No active sprints.</p>"}
+   <a class="v3-config" href="#/settings/programme">Manage coordination ↗</a>`;
+}
+
+async function showProgrammeBrief(){
+  const box=$("#founder-brief");
+  if(!box||box.dataset.started)return;
+  box.dataset.started="1";
+  const refresh=async()=>{
+    if(!box.isConnected)return;
+    try{
+      const data=await piRequest("programme-brief");
+      const open=new Set(Array.from(box.querySelectorAll("details[open]"),el=>el.dataset.v3Board));
+      const html=programmeBrief(data);
+      if(box.lastBrief!==html){
+        box.innerHTML=html;box.lastBrief=html;
+        for(const el of box.querySelectorAll("details"))el.open=open.has(el.dataset.v3Board);
+      }
+    }catch(e){box.lastBrief=null;box.textContent="Briefing unavailable. Retrying automatically."}
+    if(box.isConnected)setTimeout(refresh,60000);
+  };
+  await refresh();
+}
+
+async function coordinationControls(box,body){
+  try{
+    const data=await piRequest("programme-brief",body);
+    if(!box.isConnected)return;
+    box.innerHTML=`<h3>Sprint coordination</h3>
+      <p class="mut">Uses your Claude allowance. Up to ${data.cap} requests per sprint per day within the shared limit. Spending, pushes, merges, deployments, permissions and scope stay with you.</p>
+      ${data.teams.map((b,i)=>`<form class="v3-row" data-index="${i}">
+        <div class="section-title"><strong>${esc(P.teams.find(t=>t.id===b.team)?.name||b.team)} · ${esc(b.name)}</strong>
+        ${chip(b.active?"Active":b.enabled?"Paused":"Off",b.active?"teal":"slate")}</div>
+        <label><input type="checkbox" name="coordinate" ${b.enabled?"checked":""}> Coordinate risks with the PO and owners. Exchange dates and receipt status on confirmed team links.</label>
+        <label><input type="checkbox" name="reviews" ${b.reviews?"checked":""}> Allow a PO-nominated teammate to review supplied evidence after confirming availability.</label>
+        ${!data.enabled||!b.eligible?"<p>Check Programme Manager, clarification, sprint approval, PO pairing and delegated check-in and routing permissions.</p>":""}
+        <button class="pi-button pi-secondary" ${!b.enabled&&(!data.enabled||!b.eligible)?"disabled":""}>Save for this sprint</button>
+        ${body?.board===b.id?"<small>Saved</small>":""}</form>`).join("")||"<p>No active sprints.</p>"}<p role="status"></p>`;
+    for(const form of box.querySelectorAll("form")){
+      const f=form.elements;
+      f.coordinate.onchange=()=>{f.reviews.disabled=!f.coordinate.checked};
+      f.coordinate.onchange();
+      form.onsubmit=e=>{
+        e.preventDefault();
+        const b=data.teams[form.dataset.index];
+        form.querySelector("button").disabled=true;
+        coordinationControls(box,{team:b.team,board:b.id,enabled:f.coordinate.checked,reviews:f.coordinate.checked&&f.reviews.checked});
+      };
+    }
+  }catch(e){
+    const status=box.querySelector("[role=status]")||box;
+    status.textContent=e.message;
+    for(const button of box.querySelectorAll("button"))button.disabled=false;
+  }
+}
+
 async function showPOWork(){
   const box=$("#po-work");
   if(!box||!PI_LOCAL)return;
@@ -151,7 +240,7 @@ function overview(){
     const step=100/active.length;
     return `<circle cx="100" cy="100" r="81" pathLength="100" stroke="var(--${hc(e.health.value)==="slate"?"mut":hc(e.health.value)})" stroke-dasharray="${step*.94} ${100-step*.94}" stroke-dashoffset="-${i*step}"><title>${esc(e.title)} · ${esc(e.health.value)}</title></circle>`;
   }).join("");
-  if(PI_LOCAL)queueMicrotask(showPOWork);
+  if(PI_LOCAL){queueMicrotask(showPOWork);queueMicrotask(showProgrammeBrief)}
   return `<div class="hero">
     <svg class="ribbon" viewBox="0 0 800 240" preserveAspectRatio="none" aria-hidden="true">
     <defs><linearGradient id="silk"><stop stop-color="var(--teal)" stop-opacity="0"/><stop offset=".45" stop-color="var(--teal)"/><stop offset="1" stop-color="var(--violet)"/></linearGradient></defs>
@@ -166,7 +255,7 @@ function overview(){
   <div class="cockpit"><section class="surface epic-surface"><div class="section-title"><h2>Delivery</h2><a href="#/backlog">Backlog ↗</a></div>
     <div class="tabs2 overview-views" role="group" aria-label="Overview views">${OVERVIEW_VIEWS.map(([view,label])=>`<button type="button" data-overview-view="${view}" aria-pressed="${st.overviewView===view}">${label}</button>`).join("")}</div>
     <section id="overview-visual">${overviewVisual(active)}</section></section>
-    <aside>${PI_LOCAL?'<section class="surface"><h2>PO activity</h2><div id="po-work" aria-live="polite">Loading…</div></section>':""}
+    <aside>${PI_LOCAL?'<section class="surface" id="founder-brief">Preparing briefing…</section><section class="surface"><h2>PO activity</h2><div id="po-work" aria-live="polite">Loading…</div></section>':""}
     <section class="surface"><div class="section-title"><h2>Needs attention</h2><a href="#/risks">See all ↗</a></div>
     ${exceptions.slice(0,3).map(i=>`<a class="issue" href="${routeHref("risks",i.id)}"><small>${esc(i.label)}</small><span>${esc(i.text)}</span></a>`).join("")||"No material exceptions"}</section></aside></div>
     <div class="overview-disclosures"><details><summary>Portfolio vision · ${esc(P.strategy.vision.status)}</summary>${esc(P.strategy.vision.text)}</details>
@@ -1138,7 +1227,8 @@ function calendarRedraw(focus){
 }
 
 /* ---------- PI Planning ---------- */
-const PI_LOCAL=location.protocol==="http:"&&location.hostname==="127.0.0.1";
+const PI_REMOTE=/*__REMOTE__*/false;
+const PI_LOCAL=PI_REMOTE||location.protocol==="http:"&&location.hostname==="127.0.0.1";
 const piState={runs:null,error:"",message:"",invite:null,busy:false};
 const PI_STAGES={briefing:"PO briefing",collecting:"Team breakout",review:"Founder review",rework:"PO revision",published:"Published"};
 
@@ -1615,12 +1705,13 @@ async function programmePanel(){
       if(!root.isConnected)return;
       const current=d.runs[0], failed=d.runs.some(r=>["failed","interrupted"].includes(r.state));
       const status=!d.running?"Scheduler off":!d.enabled?"Off":d.error||failed?"Check activity":current?.state==="working"?"Reviewing":d.calls>=d.daily_limit?"Daily limit reached":"Listening";
-      root.innerHTML=`<article class="spbox"><div class="section-title"><strong>V2 · Supervised</strong>${chip(status,status==="Listening"?"teal":"amber")}</div>
+      root.innerHTML=`<article class="spbox"><div class="section-title"><strong>V3 · Programme Manager</strong>${chip(status,status==="Listening"?"teal":"amber")}</div>
         <p class="mut">All teams · Local memory. Selected sprint context goes to Claude using your signed-in subscription. No code or release permissions.</p>
         <form><p><label><input type="checkbox" name="enabled" ${d.enabled?"checked":""}> Review sprint messages and sync explicit PO acceptance to Done</label></p>
         <p><label><input type="checkbox" name="clarify" ${d.clarify?"checked":""}> Allow read-only clarification and one daily PO risk check per authorised sprint</label></p>
         <div class="row"><label>Daily AI calls <input name="limit" type="number" min="1" max="100" style="width:5em" required value="${d.daily_limit}"></label>
         <button class="pi-button" ${d.running?"":"disabled"}>Save</button><span role="status">${body?"Saved":""}</span></div></form></article>
+        <div class="spbox" id="v3-controls"></div>
         <div class="spbox"><div class="section-title"><strong>Today · UTC</strong><button class="pi-button pi-secondary" data-update>Refresh</button></div>
         <p>${d.calls} / ${d.daily_limit} calls · ${d.tokens==null?"No usage reported":d.tokens.toLocaleString()+" reported tokens"} · ${d.memories} local records</p>
         ${d.error?esc(d.error):""}
@@ -1634,6 +1725,7 @@ async function programmePanel(){
         render({action:"configure",enabled:f.enabled.checked,limit:Number(f.limit.value),clarify:f.clarify.checked});
       };
       root.querySelector("[data-update]").onclick=()=>render();
+      await coordinationControls(root.querySelector("#v3-controls"));
       const retry=root.querySelector("[data-retry]");
       if(retry)retry.onclick=()=>render({action:"retry"});
     }catch(e){root.textContent=e.message;}
@@ -1642,13 +1734,48 @@ async function programmePanel(){
 }
 
 let settingsReturn="#/overview";
+async function remotePanel(action){
+  const root=document.getElementById("remote-panel");
+  if(!root)return;
+  if(PI_REMOTE){
+    root.textContent="Connected privately through Tailscale. Manage paired devices on the host computer.";
+    return;
+  }
+  if(action==="disable"||action==="revoke"){
+    if(!confirm("Disconnect all paired browsers"+(action==="disable"?" and turn off remote access":"")+"?"))return;
+  }
+  root.querySelectorAll("button").forEach(b=>b.disabled=true);
+  const status=root.querySelector("[role=status]");
+  if(status)status.textContent="Checking access…";
+  try{
+    const data=await piRequest("remote",action?{action}:undefined);
+    if(!root.isConnected)return;
+    const btn=(id,label,alt=false)=>`<button class="pi-button ${alt?"pi-secondary":""}" data-access="${id}">${label}</button>`;
+    root.innerHTML=`<h3>Private access · ${data.url?"On":"Off"}</h3>
+      ${data.url?`<p>Open this address on your device with Tailscale connected to the same account.</p>
+      <p style="overflow-wrap:anywhere"><strong>${esc(data.url)}</strong></p>
+      <p class="sm mut">${data.count} paired ${data.count===1?"browser":"browsers"} · 30-day access</p>
+      ${data.code?`<div class="panel"><strong style="font-size:1.6rem;letter-spacing:.15em">${esc(data.code)}</strong><p class="sm">Enter this code on your device within five minutes. Keep it private.</p></div>`:""}
+      <div class="row" style="flex-wrap:wrap">${btn("pair",data.code?"New code":"Pair a device")}${data.count||data.code?btn("revoke","Revoke all",true):""}${btn("disable","Turn off",true)}</div>`:
+      `<p>Sign in to Tailscale on both devices. Enable private Serve and HTTPS for this computer. Keep public Funnel off.</p>
+      <p class="sm mut">The computer name appears in public certificate records. Your dashboard stays private.</p>${btn("enable","Enable private access")}`}
+      <p role="status"></p><p class="sm mut">Paired browsers have founder access. Existing approval rules apply. Keep this computer awake and Progrello running.</p>`;
+    root.querySelectorAll("[data-access]").forEach(b=>b.onclick=()=>remotePanel(b.dataset.access));
+    if(data.code)setTimeout(()=>{if(root.isConnected&&root.textContent.includes(data.code))remotePanel()},300000);
+  }catch(error){
+    if(status)status.textContent=error.message;
+    else root.textContent=error.message;
+    root.querySelectorAll("button").forEach(b=>b.disabled=false);
+  }
+}
+
 function settings(){
   const [, ,requested,teamId]=location.hash.split("/");
-  const area=PI_LOCAL&&["authority","connections","programme"].includes(requested)?requested:"prompts";
+  const area=PI_LOCAL&&["authority","connections","programme","remote"].includes(requested)?requested:"prompts";
   const team=P.teams.find(t=>encodeURIComponent(t.id)===teamId)||P.teams[0];
-  if(!team&&area!=="prompts"&&area!=="programme")return '<a href="#/teams">Create or restore a team</a>';
+  if(!team&&area!=="remote"&&area!=="prompts"&&area!=="programme")return '<a href="#/teams">Create or restore a team</a>';
   const suffix=team?"/"+encodeURIComponent(team.id):"";
-  const sections=[["prompts","Prompt Repository","list"],["authority","Delegated Authority","shield"],["connections","Agent Connections","users"],["programme","AI Programme Manager","spark"]];
+  const sections=[["prompts","Prompt Repository","list"],["authority","Delegated Authority","shield"],["connections","Agent Connections","users"],["programme","AI Programme Manager","spark"],["remote","Remote Access","shield"]];
   const key=Object.hasOwn(PROMPT_LABELS,requested)?requested:null;
   const label=PROMPT_LABELS[key];
   const selected=promptSettings.repository?.[key];
@@ -1662,6 +1789,10 @@ function settings(){
     </nav>
     <section class="pref-content"><h2 class="pref-title">${title}</h2>${content}</section>
   </div>`;
+  if(area==="remote"){
+    queueMicrotask(()=>remotePanel());
+    return shell('<div id="remote-panel" class="sp">Checking private access…</div>');
+  }
   if(area==="programme"){
     queueMicrotask(programmePanel);
     return shell('<div id="programme-panel" class="sp">Loading local memory…</div>');
@@ -1694,7 +1825,7 @@ async function loadPrompts(){
   }catch(error){ promptSettings.error=error.message; }
   finally{
     promptSettings.loading=false;
-    if(st.tab==="settings"&&!["authority","connections","programme"].includes(location.hash.split("/")[2])) $("#main").innerHTML=settings();
+    if(st.tab==="settings"&&!["authority","connections","programme","remote"].includes(location.hash.split("/")[2])) $("#main").innerHTML=settings();
   }
 }
 
@@ -2072,7 +2203,7 @@ function render(moveFocus=false){
   main.innerHTML=isDetail?detailsPages[page](id):st.tab==="teams"?(isPI?piPage(id,quarter):teams(id,section)):pages[st.tab]();
   if(st.tab==="teams"&&PI_LOCAL)void showTeamWork();
   if(st.tab==="teams"&&PI_LOCAL&&piState.runs===null) void piLoad();
-  if(st.tab==="settings"&&PI_LOCAL&&!["authority","connections","programme"].includes(location.hash.split("/")[2])&&!promptSettings.repository&&!promptSettings.error) void loadPrompts();
+  if(st.tab==="settings"&&PI_LOCAL&&!["authority","connections","programme","remote"].includes(location.hash.split("/")[2])&&!promptSettings.repository&&!promptSettings.error) void loadPrompts();
   if(moveFocus) main.focus({preventScroll:true});
   head();
   showMailStatus();

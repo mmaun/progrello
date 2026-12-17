@@ -248,7 +248,7 @@ def gate(data,b,event,payload,reference):
     parent,own=policies(store,team,b['id'])
     cycle=b.get('execution',{}).get('autonomy',{}).get('cycles',{}).get(event.get('version'),{}) if event['kind']=='local_work' else {}
     review=b['execution']['reviews'][cycle['request']] if cycle.get('request') else None
-    if event['kind']=='peer_review' and b['execution'].get('consults',{}).get(event.get('version'),{}).get('managed'):
+    if event['kind']=='peer_review' and (event.get('v3') or b['execution'].get('consults',{}).get(event.get('version'),{}).get('managed')):
         parent,own=manager_policies(store,b)
         if not (parent or own):return 'Read-only coordination permission required'
     if not (parent or own) and not review:return None

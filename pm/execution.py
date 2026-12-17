@@ -100,6 +100,8 @@ def jobs(team,state,today):
             if 'reply' not in r and r['member'] not in reserved and coordination.consult_valid(b,r,today):
                 if not any(i in ('Retries exhausted','Retry scheduled') for i in r.get('issues',{}).values()):reserved.add(r['member'])
                 yield dict(kind='peer_review',id=b['id'],version=key,member=r['member'],at=r['at'],story=r['story'])
+        import programme_v3
+        yield from programme_v3.jobs(state,b,today)
         yield from autonomy.jobs(b,today)
         for key,r in b.get('execution',{}).get('rounds',{}).items():
             if 'report' in r:continue
@@ -123,6 +125,12 @@ def jobs(team,state,today):
 def locate(state,team,event):
     b=sprints.find(state['boards'],event['id'])
     if b['team']!=team or b.get('phase')!='started':raise ValueError('Inactive sprint')
+    if event.get('v3'):
+        import programme_v3
+        job=programme_v3.track(state,b)['jobs'][event['version']]
+        if job['member']!=event.get('member','') or event['kind']!=('peer_review' if job['member'] else 'sprint_chat'):
+            raise ValueError('Incorrect coordination recipient')
+        return b,job
     if event['kind'] in handoffs.KINDS:return b,handoffs.locate(b,event)
     if event['kind']=='peer_review':
         r=b['execution']['consults'][event['version']]
@@ -203,6 +211,9 @@ def chat_packet(job,retry=False):
 
 def payload(state,team,event):
     b,r=locate(state,team,event)
+    if event.get('v3'):
+        import programme_v3
+        return programme_v3.packet(b,r)
     if event['kind'] in handoffs.KINDS:return handoffs.payload(b,event)
     if event['kind']=='peer_review':return coordination.consultation(b,r,datetime.now(LONDON).date().isoformat())
     if event['kind'] in autonomy.KINDS:
@@ -312,6 +323,9 @@ def payload(state,team,event):
         if r.get('founder_scope'):
             chat['decision_register']=[]
             chat['task']='Record the authenticated founder decision in question for this exact sprint and scope only. Return JSON with reply confirming receipt and scope. Do not perform operations, repeat work, or extend the decision.'
+            if r.get('review_question'):
+                chat['original_request']=r['review_question']
+                chat['task']+=' The original request is context only. Confirm the exact reviewer and limits. No commands or changes.'
         if r.get('manager_for'):
             chat['decision_register']=[]
             chat['report']=decision_sync.verified(b).get(r['manager_for'],{}).get('text','')
@@ -336,6 +350,8 @@ def payload(state,team,event):
         if r.get('channel_sync'):
             chat['task']=po_channel.sync_task(b['execution']['channel'],r)+decision_sync.GUIDE
             chat['channel_sync']=r['channel_sync']
+        import programme_v3
+        programme_v3.offer_followups(state,b,r,chat)
         return chat
     common=dict(team=team,board=b['id'],date=r['date'],end=b['end'],goal=b['plan']['goal'],
                 stories=stories,holds=b.get('holds',[]),ceremony=r['title'],questions=r.get('template'),
@@ -372,6 +388,10 @@ def update_text(value):
 
 def accept(state,team,event,answer,runs):
     b,r=locate(state,team,event)
+    if event.get('v3'):
+        import programme_v3
+        if not r.get('cancelled') and not r.get('answered'):programme_v3.accept(r,answer)
+        return
     if event['kind'] in handoffs.KINDS:return handoffs.accept(b,event,answer)
     today=datetime.now(LONDON).date().isoformat()
     if event['kind']=='peer_review':
@@ -415,6 +435,8 @@ def accept(state,team,event,answer,runs):
             r['story_updates']={sid:note.strip() for sid,note in answer['story_updates'].items()
                                 if sid in r['review_stories'] and isinstance(note,str) and 0<len(note.strip())<=600}
         r.update(reply=reply,answered=pi.now())
+        import programme_v3
+        programme_v3.capture_followups(state,b,r,answer)
         if r.get('history_for'):
             r['reconciled']=decision_sync.reassess(b,r,answer)
         if r.get('handoff_alert') and isinstance(answer.get('confirmed_direct'),list):

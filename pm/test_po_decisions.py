@@ -196,3 +196,62 @@ class ScopedReviews(unittest.TestCase):
         with self.assertRaises(ValueError):self.choose('approve',card)
         self.choose('decline',card)
         self.assertFalse(any(r['kind']=='plan' for r in self.cards()))
+
+class ReviewerPermission(unittest.TestCase):
+    save=Decisions.save
+    policy=Decisions.policy
+    job=Decisions.job
+    choose=Decisions.choose
+
+    def setUp(self):
+        from unittest.mock import patch
+        Decisions.setUp(self)
+        roster=patch('coordination.roster_context',return_value=({'Engineer':'IndependentTester'},[],{}))
+        roster.start()
+        self.addCleanup(roster.stop)
+        self.x['inbound']['M']['text']=('Founder decision needed today: may IndependentTester read the invoice work folder '
+            'and draft report schema and run the invoice tests? One other file needs access; it is separate.')
+        self.x['inbound']['N']=dict(self.x['inbound']['M'],text=(
+            'Founder decision needed: IndependentTester says read access to the handover is untested and needs '
+            'an explicit go-ahead to make one read attempt on the handover folder and NOTES.md. No permission changes.'))
+        d.sync.reconcile(self.b)
+        self.save()
+
+    def cards(self):
+        preview=dict(self.b)
+        d.present(preview,a.load(self.data),self.state)
+        return {r['id']:r for r in preview['decision_cards']}
+
+    def test_one_time_separate(self):
+        cards=self.cards()
+        self.assertEqual(cards['N']['confirmation']['label'],'Approve one read')
+        self.assertEqual(cards['M']['confirmation']['label'],'Approve reads and tests')
+        with self.assertRaises(ValueError):
+            self.choose('confirm_scope',cards['M'],phrase=cards['N']['confirmation']['phrase'])
+        self.choose('confirm_scope',cards['M'],phrase=cards['M']['confirmation']['phrase'])
+        self.assertEqual(list(self.cards()),['N'])
+        msg,=self.x['messages'].values()
+        self.assertTrue(msg['founder_scope'])
+        self.assertEqual(msg['decision_for'],'M')
+        self.assertIn('offline run',msg['note'])
+        with self.assertRaises(ValueError):
+            self.choose('confirm_scope',cards['M'],phrase=cards['M']['confirmation']['phrase'])
+        self.choose('confirm_scope',cards['N'],phrase=cards['N']['confirmation']['phrase'])
+        self.assertIn('No tests',list(self.x['messages'].values())[-1]['note'])
+        self.assertEqual(len(self.x['messages']),2)
+        self.assertFalse(self.cards())
+        self.assertEqual(a.load(self.data),self.store)
+
+    def test_no_stale_or_mixed_permission(self):
+        card=self.cards()['M']
+        self.x['routing']['targets']['Engineer']='new-pin'
+        with self.assertRaises(ValueError):
+            self.choose('confirm_scope',card,phrase=card['confirmation']['phrase'])
+        msg=self.x['inbound']['M']
+        text=msg['text']
+        for tail in [' Push and merge.', ' Run on production.', ' Spend £80.', ' Simulation only.', ' Deploy.', ' Open credentials.']:
+            msg['text']=text+tail
+            self.assertNotIn('confirmation',self.cards()['M'])
+        self.x['channel']['offline']=True
+        self.assertNotIn('confirmation',self.cards()['N'])
+        self.assertFalse(self.x.get('messages'))

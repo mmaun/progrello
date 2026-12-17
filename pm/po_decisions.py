@@ -91,7 +91,7 @@ def schedule(data,b):
         return True
     return False
 
-def present(b,store):
+def present(b,store,state=None):
     x=b['execution']
     rev=auth.revision(store,b['team'],b)
     cards=[]
@@ -137,7 +137,9 @@ def present(b,store):
             title=x.get('handoffs',{}).get(mid,{}).get('recipient','PO')+' · Review request',
             reason=d.get('reason','') or ('Possible PO confirmation found. Check the linked update under Already resolved.' if reg.get('matches') else ''),can_assess=can_assess(b,store,mid)))
     for card in cards:
-        scope=rehearsal_scope(b,card)
+        scope=rehearsal_scope(b,card) or review_scope(b,card,state)
+        if scope and scope.get('member'):
+            card['revision']=auth.digest([card['revision'],scope])
         if scope:card.update(confirmation=scope,can_assess=False)
     question=plan_card(b,store)
     if question:cards.append(question)
@@ -149,7 +151,8 @@ def respond(data,b,body,portfolio):
     import execution
     store=auth.load(data)
     preview=dict(b)
-    present(preview,store)
+    state=sprints.load(data)
+    present(preview,store,state)
     card=next((c for c in preview.get('decision_cards',[]) if c['id']==body['request'] and c['revision']==body.get('revision')),None)
     if not card:raise ValueError('Decision changed. Refresh the sprint.')
     x=b['execution']
@@ -170,7 +173,7 @@ def respond(data,b,body,portfolio):
     if (card.get('simulation') or card.get('record_only')) and action!='discuss':
         raise ValueError('Simulation only. No dispatch or real approval.')
     if action=='confirm_scope':
-        return relay_founder_scope(b,card,body,store)
+        return relay_founder_scope(b,card,body,store,state)
     if card['kind']=='plan' and action not in ('discuss','decline'):
         raise ValueError('Ask the PO for a separate, scoped request.')
     if action=='resolve':
@@ -229,6 +232,58 @@ def plan_card(b,store):
                 revision=auth.digest([auth.revision(store,b['team'],b),mid,a['current'],text]))
 
 
+def review_scope(b,card,state):
+    """One founder decision sent to the paired PO. Never an executable assignment."""
+    import coordination, programme_v3
+    x=b['execution']
+    mid=card['id']
+    msg=sync.verified(b).get(mid)
+    if (not state or card['kind']!='message' or not msg or msg.get('kind')!='question'
+            or sync.record(x,mid).get('state')!='open' or mid in x.get('handoffs',{})
+            or x['channel'].get('offline') or not x['channel'].get('received')
+            or not all(b.get('approvals',{}).get(k) for k in sprints.APPROVALS)):return
+    text=' '.join(msg['text'].split())
+    question,_,context=text.partition('?')
+    if (triage.TEST.search(text) or triage.LOOKUP.search(text) or EXTERNAL.search(question)
+            or EXTERNAL.search(context.replace(';',',')) or '?' in context
+            or re.search(r'(?i)\b(?:cancel\w*|withdraw\w*|supersed\w*|denied by|already approved|'
+                         r'password\w*|credential\w*|secret\w*|token\w*|production|network|external|'
+                         r'execute|admin|sudo|grant|upload|download|write|edit|install|modify|buy|pay|all files|do not|never|decline|reject|refuse|revoked|online|remote|send|transfer|export|copy|database|billing)\b'
+                         r'|[/\\<>|&{}]|\.\.',text)):return
+    # Resolve against the enrolled roster and verified session keys. Ambiguous roles fail closed.
+    roster=coordination.roster_context(state,b)[0]
+    pins=programme_v3.pins(b)
+    matches={(n,alias) for n,role in roster.items() for alias in (n,role)
+             if alias and re.fullmatch(r'[\w .-]{1,64}',alias)
+             and re.search(r'(?i)(?<!\w)'+re.escape(alias)+r'(?!\w)',text)}
+    if len(matches)!=1:return
+    member,name=matches.pop()
+    pin=pins.get(member)
+    if not pin or pin==x['channel']['reference'] or list(pins.values()).count(pin)!=1:return
+    # Bind to this exact question. Do not copy a PO's prose, paths or commands into the grant.
+    if any(m['at']>msg['at'] and re.search(r'(?i)\b(?:withdrawn|cancelled|superseded|revoked)\b',m['text'])
+           and (name.lower() in m['text'].lower() or sync.ref(b,mid) in m['text'])
+           for m in sync.verified(b).values()):return
+    if not re.match(r'(?i)^founder (?:decision|approval) (?:needed|required|requested)(?: today)?: ',text):return
+    who=re.escape(name)
+    read=re.search(r'(?i)(?:may |can |: )'+who+r' (?:says .*?\bone read attempt on |(?:make )?one read attempt on |read )',text)
+    if not read:return
+    tests=re.search(r'(?i)\band run (?:the )?(?:[\w-]+ ){0,5}tests\?',text)
+    if tests:
+        if not re.search(r'(?i)\b(?:folder|schema|draft|handover|work files)\b',text[:tests.start()]):return
+        label='Approve reads and tests'
+        scope='One read of the specified local work and draft materials and one offline run of the named tests only. Skip checks requiring separate access. No other files or tests.'
+    else:
+        if not re.search(r'(?i)\b(?:handover|folder|document|file|draft|schema)\b',text) or re.search(r'(?i)\b(?:run|tests?|testing)\b',text):return
+        label='Approve one read'
+        scope='One read attempt on the specified local handover materials only. Report the result. No tests or further access.'
+    scope=(name+' only. '+scope+
+           ' Existing holds remain. No permission changes, source edits, spending, push, merge or deployment.'
+           ' Stop if the target or revision is unclear.')
+    return dict(label=label,scope=scope,phrase='approve '+sync.ref(b,mid),member=member,
+                binding=auth.digest([pin,member,b['team'],b['id'],x['channel']['reference']]))
+
+
 def rehearsal_scope(b,card):
     """Only an explicit, single-target sandbox rehearsal has a typed confirmation."""
     x=b['execution']
@@ -257,13 +312,13 @@ def rehearsal_scope(b,card):
                 '. Stop on the first error. No push, merge, deployment, pre-production or production change. No other work.')
 
 
-def relay_founder_scope(b,card,body,store):
+def relay_founder_scope(b,card,body,store,state=None):
     import execution
     x=b['execution']
     mid=card['id']
     ch=x['channel']
-    scope=rehearsal_scope(b,card)
-    policies=auth.policies(store,b['team'],b['id'])
+    scope=rehearsal_scope(b,card) or review_scope(b,card,state)
+    policies=auth.manager_policies(store,b)
     if (not scope or scope!=card.get('confirmation') or body.get('phrase')!=scope['phrase']
             or any(p and (p.get('paused') or p.get('revoked')) for p in policies)):
         raise ValueError('The scope or confirmation changed. Review the original request.')
@@ -272,3 +327,6 @@ def relay_founder_scope(b,card,body,store):
     msg=list(x['messages'].values())[-1]
     msg.update(decision_for=mid,display=note,reference=ch['reference'],channel=ch['id'],founder_scope=True)
     sync.append(b,mid,'approved','Founder','scoped-'+mid,pi.now(),scope['scope'])
+    if scope.get('member'):
+        msg['review_question']=card['text']
+        sync.record(x,mid)['label']=scope['label']+' · '+scope['member']

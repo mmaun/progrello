@@ -503,3 +503,36 @@ class FollowUp(unittest.TestCase):
         self.tick(mid,seconds=160)
         self.assertEqual(case['status'],'Queued for PO')
         self.assertEqual(len(self.x['messages']),2)
+
+    def test_urgent_named_review(self):
+        team=dict(id='t',designed=True,named=[dict(name=k,role=v) for k,v in self.roster.items()])
+        text='can you got @Quality to review these ASAP?'
+        self.assertTrue(f.dashboard({},self.b,text,self.dispatch,self.policy,self.now,team))
+        self.assertTrue(f.dashboard({},self.b,text,self.dispatch,self.policy,self.now,team))
+        row,=self.x['consults'].values()
+        self.assertEqual(row['member'],'Member 2')
+        packet=coordination.consultation(self.b,row,row['date'])
+        self.assertIn("acknowledge receipt",packet['question'])
+        self.assertIn("Registration security",packet['question'])
+        self.assertFalse(packet['release'])
+        self.assertFalse(f.dashboard({},self.b,"Do not ask @Quality to review this ASAP",self.dispatch,self.policy,self.now,team))
+
+    def test_close_answered_enquiry_only(self):
+        text='Please contact Quality and Architect to establish who owns the missing handover. Coordination only.'
+        self.add('m',text)
+        self.add('permission','Founder decision needed. Allow a read attempt?')
+        for k in ('m','permission'):
+            sync.append(self.b,k,'open','PO',k,self.now.isoformat())
+        self.a.update(purpose='status',recipients=['Quality','Architect'])
+        self.tick()
+        c=self.x['manager_cases']['m']
+        for r in self.x['consults'].values():r.update(reply='Access untested',answered=r['at'])
+        self.tick(seconds=2)
+        self.assertFalse(f.reconcile_enquiries(self.b))
+        notice=self.x['messages'][c['notice']]
+        notice.update(reply='Both replied',answered=(self.now+timedelta(seconds=3)).isoformat())
+        self.tick(seconds=4)
+        self.assertTrue(f.reconcile_enquiries(self.b))
+        self.assertFalse(f.reconcile_enquiries(self.b))
+        self.assertEqual(sync.record(self.x,'m')['state'],'answered')
+        self.assertEqual(sync.record(self.x,'permission')['state'],'open')

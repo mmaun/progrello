@@ -796,10 +796,12 @@ def manager(handler, data, runs, body):
             import authority
             policies=authority.load(data)
             import po_decisions
-            po_decisions.present(b,policies)
+            po_decisions.present(b,policies,state)
             programme=getattr(getattr(handler,'server',None),'programme',None)
             if programme:
                 programme.present(b)
+                import programme_v3
+                b["review_flow"]=list(programme_v3.track(state,b).get("flow",{}).values())
                 for link in b.get('daily_brief',{}).get('dependencies',[]):
                     peer=next((item for item in state['boards'] if item['id']==link['peer']),None)
                     if peer:link['team']=names.get(peer['team'],link['team'])

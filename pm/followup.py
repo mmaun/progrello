@@ -205,6 +205,13 @@ def dashboard(state,b,text,dispatcher,policies,now,team=None):
         people=[s.get('owner') for s in rows]+[r['member'] for r in support if r['story'] in ids]
         m['mentions']=list(dict.fromkeys(n for n in people if n in roster and n!=ch.get('role')))
         if not m['mentions']:raise ValueError('No enrolled owners for open sprint work. Choose members with @.')
+    # A named urgent review is a request for receipt and availability only.
+    if (m.get('mentions') and REVIEW.search(text) and
+            re.search(r'(?i)\b(?:ASAP|urgent(?:ly)?|please|can you|could you|ask|get)\b',text)
+            and not (STOP_CONTACT.search(text) or NEGATIVE.search(text) or triage.TEST.search(text)
+                     or triage.action_requested(text) or HISTORY.search(text)
+                     or re.search(r"(?i)\b(?:do not|don't|don’t|never|without|no contact|no outreach|no need to|only use|avoid)\b",text))):
+        m['review_ack']=True
     target=intent(b,m,advice,roster)
     if not target or target[0]!='checkin':return False
     if not any(policies) or any(p and (p.get('paused') or p.get('revoked')) for p in policies):
@@ -255,7 +262,7 @@ def intent(b,m,a,roster):
     # Direct requests from the authenticated composer take precedence over
     # incidental mentions of other owners in the question.
     if m.get('direct') and a.get('purpose')=='status':
-        targets=consultation_targets(text,roster,tagged)
+        targets=tagged if m.get("review_ack") else consultation_targets(text,roster,tagged)
         if targets is not None:
             if targets and all(k in roster for k in targets):
                 return 'checkin',dict(id=None,title='Sprint check-in',end=b['end']),targets
@@ -696,3 +703,32 @@ def project_notes(b, events):
         at,note = max(notes.get(story.get('id'),[]) or [('', '')])
         if at and at > (story.get('updated') or ''):
             story.update(previous_note=story.get('note'),note_at=at,note=note)
+
+
+def reconcile_enquiries(b):
+    """Close only an answered coordination enquiry. A separate approval keeps its own ID."""
+    x=b['execution']
+    ch=x.get('channel',{})
+    changed=False
+    for mid,m in sync.verified(b).items():
+        c=x.get('manager_cases',{}).get(mid,{})
+        if (c.get('kind')!='checkin' or c.get('status')!='PO acknowledged'
+                or sync.record(x,mid).get('state')!='open' or not c.get('members')):continue
+        text=m['text']
+        if not re.search(r'(?i)\b(?:coordination|information) only\b',text):continue
+        if (not CONSULT.search(text) or not ENQUIRY.search(text) or triage.action_requested(text)
+                or re.search(r'(?i)\b(?:approv\w*|go.ahead|authori[sz]\w*|decision|spend\w*|publish|push|merge|deploy\w*|permit|allow)\b',text)):continue
+        key='notice-'+authority.digest([mid,'results'])[:24]
+        msg=x.get('messages',{}).get(key,{})
+        if (c.get('notice')!=key or msg.get('manager_for')!=mid or not msg.get('manager_notice')
+                or not msg.get('reply') or not msg.get('answered') or msg.get('reference')!=ch.get('reference')
+                or msg.get('channel')!=ch.get('id')):continue
+        for member in c['members']:
+            row=x.get('consults',{}).get(c['jobs'].get(member),{})
+            if (not fresh(c,mid,member,row) or not row.get('recipient_ref')
+                    or row.get('channel')!=ch['id'] or row.get('po_ref')!=ch['reference']
+                    or row['answered']>msg['answered']):break
+        else:
+            changed |= sync.append(b,mid,'answered','Programme Manager',key,msg['answered'],
+                'All requested members replied and the PO confirmed receipt. No permission granted.')
+    return changed

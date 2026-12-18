@@ -157,6 +157,10 @@ def brief_reply(state, team, owner, body, context):
     if brief.get('backlog_scope'):
         require(not any(s['id'] in initiatives.allocated(state,brief['id']) for s in brief['backlog_scope']),
                 'A selected story is reserved by another sprint.')
+    reserved = {s['id'] for b in state.get('kanban', {}).values() for s in b['items']}
+    if body['action'] in ('sprint_plan', 'sprint_draft'):
+        rows = body['work' if body['action'] == 'sprint_plan' else 'stories']
+        require(not any(r.get('existing_id') in reserved for r in rows), 'Story already on a Kanban board.')
     initiatives.bind(brief,body)
     previous=conversation(state,brief)
     context=scoped(context,brief)
@@ -637,7 +641,7 @@ def manager(handler, data, runs, body):
         elif not followup.dependency_request(state,board,body['note'],portfolio['teams'],store,enabled) and not (enabled and
                 followup.dashboard(state,board,body['note'],dispatcher,authority.manager_policies(store,board),
                                    datetime.now(ZoneInfo('Europe/London')),team)):
-            execution.ask_po(board,body['note'])
+            execution.ask_po(board,body['note'],maintenance=(state,store) if enabled else None)
         pi.save_json(data,FILE,state)
         handler.server.next_tick=0
     elif action=='review_staffing':

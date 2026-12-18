@@ -145,6 +145,20 @@ def session_jobs(team,runs,state,since,inflight=None):
         event['session']=brief['planning']['id']
         if sessions.running(brief) or event_id(event)==inflight:yield event
 
+def recovered_enquiry(record,link,reference):
+    """Bring forward a pending retry only after newer, same-session evidence."""
+    if (not reference or not link.get('verified') or link.get('reference')!=reference
+            or record.get('exhausted') or not record.get('failure')
+            or record.get('problem') not in ('Relay process failed','Relay network unavailable',
+                'Relay service unavailable','Claude CLI unavailable','Terminal busy')):return False
+    attempt=record.get('attempts',0)
+    if not 1<=attempt<=len(RETRIES) or not record.get('next'):return False
+    failed=record['next']-RETRIES[attempt-1]
+    try:proved=datetime.fromisoformat(link['at']).timestamp()
+    except (KeyError,TypeError,ValueError):return False
+    return failed<proved<=time.time()<record['next']
+
+
 def event_id(event):
     if event['kind']=='po_route' and event.get('delivery_id'):
         return ':'.join(('po_route',event['id'],event['version'],event['member'],event['delivery_id']))
@@ -236,6 +250,7 @@ def verified_route(target,team,name):
             return None,'Session pairing required'
         info=estimate_worker.request(target,dict(operation='identities',team=team)).get(name)
         if not info:return None,'No paired session'
+        if info.get('signed_in') is False:return None,'Claude sign-in required'
         if not info.get('verified'):return None,info.get('status','Unverified terminal')
         return info,None
     except (OSError,ValueError,KeyError,TypeError,AttributeError):
@@ -482,8 +497,8 @@ class Dispatcher:
                 if board.get('phase')!='started' or not board.get('execution') or not board['start']<=today<=board['end']:continue
                 config=self.service['agents'].get(board['team'])
                 if not config or config.get('paused'):continue
-                priority={n for c in board['execution'].get('manager_cases',{}).values()
-                          if c.get('status') in ('Checking connections','PO follow-up due','Awaiting replies','Partial replies') for n in c.get('waiting',[]) if n not in c.get('jobs',{})}
+                priority={n:mid for mid,c in board['execution'].get('manager_cases',{}).items()
+                          if c.get('status') in ('Checking connections','PO follow-up due','Awaiting replies','Partial replies') and 0<=time.time()-pi.datetime.fromisoformat(c['at']).timestamp()<900 for n in c.get('waiting',[]) if n not in c.get('jobs',{})}
                 connections.check_links(self,board['team'],priority=priority)
                 if handoffs.reconcile(board,time.time(),self.links):pi.save_json(data,sprints.FILE,state)
             # Finish enrolment checks even when the wizard closes before the first sprint.
@@ -637,7 +652,7 @@ class Dispatcher:
                 eid = event_id(event)
                 if event['kind']=='sprint_chat' and not event.get('v3') and not self.active:
                     review_board,review_msg=execution.locate(state,team['id'],event)
-                    if review_msg.get('risk_day') or review_msg.get('portfolio_for'):
+                    if review_msg.get('risk_day') or review_msg.get('portfolio_for') or review_msg.get('maintenance'):
                         import followup, sqlite3
                         from contextlib import closing
                         try:
@@ -650,6 +665,13 @@ class Dispatcher:
                             import programme_manager
                             if (review_msg['portfolio_for']!=event['version'] or
                                     not programme_manager.portfolio_allowed(review_board,review_msg,authority.load(data))):continue
+                            channel=review_board['execution']['channel']
+                            link=self.links.get((team['id'],channel.get('role','PO')),{})
+                            prior=self.records.get(eid,{})
+                            if recovered_enquiry(prior,link,channel.get('reference')):prior['next']=0
+                        elif review_msg.get('maintenance'):
+                            import programme_v3
+                            if not programme_v3.authorised(state,review_board,authority.load(data),authority.today()):continue
                         elif (not followup.dependency_allowed(authority.load(data),review_board)
                                 or not review_board['execution'].get('autonomy',{}).get('enabled')
                                 or not all(review_board.get('approvals',{}).get(k) for k in sprints.APPROVALS)):continue
@@ -714,7 +736,7 @@ class Dispatcher:
                             if event['kind']=='auto_plan' and record.get('attempts'):
                                 payload['validation_feedback']='Use only supplied candidates, exact owner, valid dates and required gap for revisions. Instructions must be plain sentences without semicolons, shell syntax or remote actions.'
                             owned={s['id'] for s in payload['stories'] if 'id' in s}
-                            payload['pull_requests']=[] if event.get('v3') or payload.get('task','').startswith(('Read-only dependency enquiry','Independent read-only portfolio enquiry')) else [pr for pr in planning_tools.evidence(Path(data),team['id'],current_board)['pull_requests'] if pr['story'] in owned]
+                            payload['pull_requests']=[] if payload.get('catalog') or event.get('v3') or payload.get('task','').startswith(('Read-only dependency enquiry','Independent read-only portfolio enquiry')) else [pr for pr in planning_tools.evidence(Path(data),team['id'],current_board)['pull_requests'] if pr['story'] in owned]
                             if 'task' in payload:payload['task']+=' Check timestamps. Stale pull request data is historical only.'
                         elif event['kind']=='staffing':
                             payload=team_capacity.staffing_job(session_brief,survey_board)
@@ -830,7 +852,7 @@ class Dispatcher:
                             payload['verified_evidence']=planning_tools.evidence(Path(data),team['id'],board)
                         if event['kind'] in authority.EVENTS and target and target.get('provider','claude')!='claude':
                             if any(authority.policies(authority.load(Path(data)),team['id'],event['id'])):target=None
-                        if (event.get('v3') or event['kind'] in execution.autonomy.KINDS+handoffs.KINDS+('po_link','peer_review') or (event['kind']=='sprint_chat' and (payload.get('channel_sync') or execution.locate(state,team['id'],event)[1].get('portfolio_for') or execution.locate(state,team['id'],event)[1].get('check_match')))) and target and target.get('provider','claude')!='claude':
+                        if (event.get('v3') or event['kind'] in execution.autonomy.KINDS+handoffs.KINDS+('po_link','peer_review') or (event['kind']=='sprint_chat' and (payload.get('channel_sync') or payload.get('catalog') or execution.locate(state,team['id'],event)[1].get('portfolio_for') or execution.locate(state,team['id'],event)[1].get('check_match')))) and target and target.get('provider','claude')!='claude':
                             target=None
                         if not target or target.get('provider','claude')=='claude':
                             info,problem=verified_route(target,team['id'],assigned)
@@ -838,6 +860,10 @@ class Dispatcher:
                                 import programme_v3
                                 if not programme_v3.can_send(Path(data),state,current_board,record_for_job,info['reference']):
                                     problem='Coordination paused or pairing changed'
+                            if not problem and event['kind']=='sprint_chat' and payload.get('allowed') and payload.get('catalog'):
+                                import programme_v3
+                                if not programme_v3.authorised(state,current_board,authority.load(data),authority.today()):
+                                    problem='Sprint coordination paused or pairing changed'
                             if not problem and event['kind'] in ('sprint_chat','recap') and payload.get('decision_register'):
                                 channel=current_board['execution'].get('channel',{})
                                 if channel.get('reference')==info['reference'] and channel.get('role')==assigned:
@@ -864,7 +890,7 @@ class Dispatcher:
                                 elif event['kind'] in ('auto_plan','sprint_chat','auto_review') and ch.get('reference') and (assigned!=ch['role'] or info['reference']!=ch['reference']):
                                     problem='PO pairing changed'
                                 elif ch and payload.get('task') and (not ch.get('report_session') or not ch.get('offline')):
-                                    if not (event.get('v3') or record_for_job.get('portfolio_for') or record_for_job.get('risk_day') or record_for_job.get('dependency_from') or record_for_job.get('dependency_to')):
+                                    if not (event.get('v3') or record_for_job.get('maintenance') or record_for_job.get('portfolio_for') or record_for_job.get('risk_day') or record_for_job.get('dependency_from') or record_for_job.get('dependency_to')):
                                         payload['task']+=po_channel.reminder(current_board,target,assigned,info['reference'])
                             if not problem and event['kind']=='po_link':
                                 ch=execution.locate(state,team['id'],event)[1]
@@ -991,7 +1017,7 @@ class Dispatcher:
                             board,job=execution.locate(state,team['id'],event)
                             if not programme_v3.can_send(Path(data),state,board,job,job['pin']):
                                 job['cancelled']=True
-                        execution.accept(state,team['id'],event,answer,runs)
+                        execution.accept(state,team['id'],event,answer,runs,store=authority.load(data))
                         if event['kind'] in ('sprint_chat','recap') and record.get('decision_binding'):
                             execution.decision_sync.apply_reply(execution.locate(state,team['id'],event)[0],record,answer)
                         if event['kind']!='assignment_check' and event['kind'] not in execution.autonomy.KINDS:
@@ -1082,7 +1108,12 @@ class Dispatcher:
                     attempts = record.get('attempts',0)+1
                     if event['kind'] in execution.KINDS and event['kind']!='assignment_check':
                         message='Retries exhausted' if attempts>len(RETRIES) else 'Retry scheduled'
-                        if str(exc) in ('Reply received but invalid','Mailbox read unavailable'):message=str(exc)+' · '+message
+                        if str(exc) in ('Reply received but invalid','Mailbox read unavailable','Relay process failed',
+                                        'Claude sign-in required','Usage limit reached','Terminal busy','Awaiting terminal reply',
+                                        'No confirmed live dispatch',*estimate_worker.RELAY_ERRORS.values()):
+                            message=str(exc)+' · '+message
+                            if attempts<=len(RETRIES):
+                                message+=' at '+datetime.fromtimestamp(time.time()+RETRIES[attempts-1],pi.timezone.utc).strftime('%H:%M UTC')
                         if event['kind']=='delivery' and 'socket' in settings.get('members',{}).get(event['member'],{}):
                             try:
                                 info=estimate_worker.request(settings['members'][event['member']],dict(operation='ping',team=team['id']))
@@ -1119,6 +1150,7 @@ class Dispatcher:
                         reason='The connector could not confirm that the message was sent.'
                     if str(exc) in ('Mailbox read unavailable','Claude sign-in required','Relay process failed','Terminal busy','Awaiting terminal reply','Reply received but invalid'):
                         reason=str(exc)
+                    if str(exc) in estimate_worker.RELAY_ERRORS.values():reason=str(exc)
                     if isinstance(exc,(execution.autonomy.PlanContextError,execution.ChatContextError)):
                         reason=message
                         delay=20*attempts

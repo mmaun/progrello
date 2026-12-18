@@ -254,6 +254,7 @@ def commission(config, item, context, action):
 
 def allocated(state, exclude=None):
     used = {s['id'] for b in state['boards'] for s in b['stories'] if s.get('status')!='Deferred'}
+    used.update(s['id'] for b in state.get('kanban', {}).values() for s in b['items'])
     for b in state.get('briefs',[]):
         if b['id']!=exclude and not b.get('board') and b.get('planning',{}).get('state')!='ended':
             used.update(s['id'] for s in b.get('backlog_scope',[]))
@@ -345,6 +346,23 @@ def api(server,data,portfolio,body):
     for item in items:
         if item.get('busy') and item['id'] not in server.initiative_jobs:
             item.update(busy=None,error='Planner restarted. Check the last request before retrying.')
+    if action=='followup_status':
+        kb=state.get('kanban',{}).get(body['team'])
+        is_card=bool(kb and kb['id']==body['board'])
+        board=kb if is_card else sp.find(state['boards'],body['board'])
+        require(board['team']==body['team'],'Incorrect team.')
+        story=sp.find(board['items' if is_card else 'stories'],body['story'])
+        row=story.get('backlog_followups',{}).get(body['id'])
+        require(row and not row.get('merged_into') and row['status']==body['previous'],'Refresh the backlog first.')
+        status=body['status']
+        require(status in ('Open','In review','Resolved'),'Choose a follow-up status.')
+        evidence=pi.text(body.get('evidence'),500)
+        row.update(status=status,updated=pi.now())
+        row.setdefault('history',[]).append(dict(at=row['updated'],status=status,note=evidence))
+        if is_card:board['version']+=1
+        else:sp.history(board,'Manager','Follow-up · '+row['title']+' → '+status+' · '+evidence)
+        pi.save_json(data,sp.FILE,state)
+        return dict(status=status)
     if action:
         team = pi.model_team(portfolio,body['team'])
         if action=='save' and not body.get('id'):
@@ -403,4 +421,17 @@ def api(server,data,portfolio,body):
             server.initiative_jobs[item['id']] = (item['version'],future)
         if not item.get('busy'):
             pi.save_json(data,sp.FILE,state)
-    return dict(items=items,allocated=sorted(allocated(state)))
+    followups=[]
+    for b in [*state['boards'],*(dict(b,stories=b['items'],name='Kanban') for b in state.get('kanban',{}).values())]:
+        links={}
+        for s in b.get('stories',[]):
+            for row in s.get('backlog_followups',{}).values():
+                links.setdefault(row.get('merged_into',row['id']),{})[s['id']]=s['title']
+        for s in b.get('stories',[]):
+            for row in s.get('backlog_followups',{}).values():
+                if row.get('merged_into'):continue
+                followups.append(dict(row,kanban='items' in b,board=b['id'],team=b['team'],sprint=b.get('name','Sprint'),
+                                      story=s['id'],parent=s['title'],parents=links[row['id']]))
+    tickets = {c['id']: dict(team=b['team'], status=c['status'])
+               for b in state.get('kanban', {}).values() for c in b['items']}
+    return dict(items=items,allocated=sorted(allocated(state)),followups=followups,kanban=tickets)

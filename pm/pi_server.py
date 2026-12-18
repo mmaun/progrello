@@ -20,6 +20,7 @@ import build
 import remote_access
 import team_design
 import initiatives
+import kanban
 import team_manage
 import pi_planning as pi
 import pi_checkin as checkins
@@ -41,7 +42,8 @@ class PlannerServer(HTTPServer):
         initiatives.finish(self, DATA)
         if monotonic() < getattr(self, "_retry_after", 0):
             return
-        if self.dispatcher and self.dispatcher.has_reply():
+        if self.dispatcher and (self.dispatcher.has_reply() or
+                                any(f.done() for f in getattr(self, 'kanban_jobs', {}).values())):
             self.next_tick = 0
         if not self.scheduler_enabled or monotonic() < self.next_tick:
             return
@@ -72,6 +74,7 @@ class PlannerServer(HTTPServer):
             if self.dispatcher:
                 finishing=bool(self.dispatcher.active)
                 self.dispatcher.tick(DATA, portfolio, calendar, runs)
+                kanban.tick(self, DATA, portfolio)
                 if finishing and not self.dispatcher.active:self.next_tick=0
             self.scheduler_status = {"active": True, "checked_at": clock.isoformat(timespec="seconds"), "blocked": blocked}
         except (OSError, ValueError, TypeError, KeyError) as error:
@@ -192,6 +195,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.deliver(200,bundle.getvalue(),"application/zip",
                                 [("Content-Disposition","attachment; filename=progrello-host.zip")])
 
+        if url.path == "/api/pi/kanban":
+            body = self.request_data() if write else {"team": parse_qs(url.query).get("team", [""])[0]}
+            return self.reply(200, kanban.api(self.server, DATA, self.portfolio(), body))
+
         if url.path == "/api/pi/initiatives":
             body = self.request_data() if write else {}
             return self.reply(200,initiatives.api(self.server,DATA,self.portfolio(),body))
@@ -206,13 +213,24 @@ class Handler(BaseHTTPRequestHandler):
             result=manager.portfolio(self.portfolio(),self.request_data() if write else None,
                                      parse_qs(url.query).get('view',[None])[0])
             if write:self.server.next_tick=0
+            records=getattr(getattr(self.server,'dispatcher',None),'records',{})
+            for turn in result['thread']:
+                for p in turn['participants']:
+                    if p['status'] not in ('Retry scheduled','Retries exhausted'):continue
+                    item=records.get(monitor.event_id(dict(kind='sprint_chat',id=p['board'],version=turn['id'])),{})
+                    if item.get('failure') and item.get('problem'):
+                        p['status']=item['problem']+' · '+p['status']
+                        if not item.get('exhausted') and item.get('next'):
+                            p['status']+=datetime.fromtimestamp(item['next'],ZoneInfo('UTC')).strftime(' at %H:%M UTC')
             return self.reply(200,dict(result,running=self.server.scheduler_enabled))
 
         if url.path == "/api/pi/programme-brief":
             import programme_v3
             manager=getattr(self.server,'programme',None)
             if not manager:raise ValueError("Programme Manager unavailable.")
-            result=programme_v3.api(DATA,manager,self.server.scheduler_enabled,self.request_data() if write else None)
+            body=self.request_data() if write else None
+            teams=[t["id"] for t in self.portfolio()["teams"]] if write else []
+            result=programme_v3.api(DATA,manager,self.server.scheduler_enabled,body,teams)
             if write:self.server.next_tick=0
             return self.reply(200,result)
 

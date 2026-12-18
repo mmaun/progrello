@@ -76,6 +76,8 @@ PTEMPLATE = PTEMPLATE.replace("/*__SPRINT_JS__*/", open(os.path.join(WS,"pm","sp
 PTEMPLATE = PTEMPLATE.replace("/*__AUTHORITY_JS__*/", open(os.path.join(WS,"pm","authority.js")).read())
 PORTFOLIO_CSS += open(os.path.join(WS,"pm","authority.css")).read()
 PORTFOLIO_CSS += open(os.path.join(WS,"pm","sprints.css")).read()
+PTEMPLATE = PTEMPLATE.replace("/*__KANBAN_JS__*/", open(os.path.join(WS,"pm","kanban.js")).read())
+PORTFOLIO_CSS += open(os.path.join(WS,"pm","kanban.css")).read()
 
 
 with open(os.path.join(WS, "pm", "voice.html"), encoding="utf-8") as source:

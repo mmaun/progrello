@@ -93,10 +93,11 @@ function initiativeCard(item,allocated){
     ${blocked.length?`<details><summary>Blockers · ${blocked.length}</summary>${blocked.map(s=>`<p><b>${esc(s.title)}</b> · ${member(s.owner)}<br>${display(s.review)}<br>Next · ${display(s.next_action||s.engineering)}</p>`).join("")}</details>`:""}
     ${epics.map(e=>`<details><summary>${esc(e.title)} · ${e.features.length} feature${e.features.length===1?"":"s"}</summary>
       <p>${esc(e.outcome)} · ${esc(e.success)}</p>
-      ${e.features.map(f=>`<details><summary>${esc(f.title)} · ${f.stories.length} stor${f.stories.length===1?"y":"ies"}</summary>
+      ${e.features.map(f=>`<details><summary data-kb-source="${esc(f.id)}" data-kb-kind="feature" data-kb-team="${esc(item.team)}">${esc(f.title)} · ${f.stories.length} stor${f.stories.length===1?"y":"ies"} ${kbMoveButton()}</summary>
         <p>${esc(f.benefit)} · ${esc(f.acceptance)}</p>
-        ${f.stories.map(s=>`<details><summary>${esc(s.title)} <small>${esc(s.priority)} · ${effort(s)?effort(s)+" h":"Unestimated"} ${allocated.includes(s.id)?"· Selected":s.ready?"· Ready":s.review?"· Blocked":refined?"· Unrefined":""}</small></summary>
+        ${f.stories.map(s=>`<details><summary data-kb-source="${esc(s.id)}" data-kb-kind="story" data-kb-team="${esc(item.team)}">${esc(s.title)} ${kbMoveButton()} <small>${esc(s.priority)} · ${effort(s)?effort(s)+" h":"Unestimated"} ${allocated.includes(s.id)?"· Selected":s.ready?"· Ready":s.review?"· Blocked":refined?"· Unrefined":""}</small></summary>
           <p>${display(s.story)}</p><p>${display(s.acceptance)}</p>
+          ${s.po_decisions?.length?`<details><summary>PO backlog decisions · ${s.po_decisions.length}</summary>${s.po_decisions.map(r=>`<p>${esc(r.number)} · ${display(r.wording)}</p>`).join("")}</details>`:""}
           <p>Dependencies · ${display(s.dependencies)}<br>Enablers · ${display(s.enablers)}</p>
           ${s.proposal?`<p>PO proposal · ${display(s.proposal)}</p>`:""}<p>${member(s.owner)} ${s.engineering?"· "+display(s.engineering):""}</p>${s.review?`<p>PO · ${display(s.review)}</p>`:""}</details>`).join("")}</details>`).join("")}</details>`).join("")}
     ${messages.at(-1)?.by==="PO"?`<p><b>PO</b> · ${display(messages.at(-1).text)}</p>`:""}
@@ -111,12 +112,50 @@ async function loadInitiatives(){
   const request=Symbol();
   root.request=request;
   try{
-    const {items,allocated}=await piRequest("initiatives");
+    const {items,allocated,followups=[],kanban={}}=await piRequest("initiatives");
     if(!root.isConnected||request!==root.request)return;
     const open=new Set([...root.querySelectorAll("details[open]")].map(d=>d.querySelector("summary").innerText));
     root.innerHTML=items.length?items.map(i=>initiativeCard(i,allocated)).join(""):
       '<div class="in-card"><b>Team initiatives</b><div class="in-track"><span class="on">Brief</span><span>PO backlog</span><span>Refinement</span><span>Sprint</span></div></div>';
-    root.querySelectorAll("details").forEach(d=>d.open=open.has(d.querySelector("summary").innerText));
+    document.querySelectorAll('[data-kb-kind="story"]').forEach(row=>{
+      const ticket=kanban[row.dataset.kbSource],button=row.querySelector(".kb-move");
+      if(!ticket?.team||!button)return;
+      row.dataset.kbOpen=ticket.team;
+      button.textContent="Kanban · "+ticket.status+" ↗";
+      button.title="Open Kanban";
+      button.setAttribute("aria-label",button.title);
+    });
+    const target=location.hash.split("/");
+    const notes=items.flatMap(item=>item.epics.flatMap(e=>e.features.flatMap(f=>f.stories.flatMap(s=>
+      (s.po_decisions||[]).map(r=>({...r,title:s.title,team:item.team}))))));
+    if(target[2]==="decisions"){
+      const records=notes.filter(n=>n.receipt===target[3]).sort((a,b)=>a.number-b.number);
+      if(records.length)root.insertAdjacentHTML("afterbegin",`<section class="in-card"><h3>PO backlog decisions · ${records.length}</h3>
+        ${records.map(n=>`<p><b>${esc(n.number)} · ${esc(n.title)}</b><br>${teamLabels(n.team).display(n.wording)}</p>`).join("")}
+        <a href="#/sprints/${encodeURIComponent(records[0].team)}/${encodeURIComponent(records[0].board)}">Return to sprint</a></section>`);
+    }
+    const linked=target[2]==="followups";
+    const selected=linked&&target[3]?followups.filter(f=>encodeURIComponent(f.board)===target[3]&&Object.keys(f.parents||{[f.story]:f.parent}).some(id=>encodeURIComponent(id)===target[4])):followups;
+    if(selected.length){
+      root.insertAdjacentHTML("afterbegin",`<details id="sprint-followups" class="in-card" ${linked?"open":""}>
+        <summary>Backlog follow-ups · ${selected.filter(f=>f.status!=="Resolved").length} open</summary>
+        ${selected.map((f,i)=>`<div class="panel"><strong>${esc(f.priority?f.priority+" · ":"")}${esc(f.title)}</strong>
+        <p><a href="#/${f.kanban?"kanban/"+encodeURIComponent(f.team):"sprints/"+encodeURIComponent(f.team)+"/"+encodeURIComponent(f.board)}">${esc(P.teams.find(t=>t.id===f.team)?.name||f.team)} · ${esc(f.sprint)} · ${esc(Object.values(f.parents||[f.parent]).join(" · "))}</a></p>
+        ${f.acceptance?`<details><summary>Acceptance criteria</summary><p>${esc(f.description)}</p><p>${esc(f.acceptance)}</p></details>`:""}
+
+        <small>${teamLabels(f.team).member(f.owner)}</small>
+        <button class="pi-button pi-secondary" data-track="${i}">${esc(f.status)} · Update</button>
+        ${(f.history||[]).map(h=>`<p class="sm">${esc(h.at.slice(0,10))} · ${esc(h.status)} · ${esc(h.note)}</p>`).join("")}</div>`).join("")}</details>`);
+      root.querySelectorAll("[data-track]").forEach(button=>button.onclick=()=>{
+        const f=selected[Number(button.dataset.track)];
+        initiativeDialog("Track follow-up",`<p>${esc(f.title)}</p><select name="status" aria-label="Status">${["Open","In review","Resolved"].map(s=>`<option ${s===f.status?"selected":""}>${s}</option>`).join("")}</select>
+          <label>Evidence or reason<textarea name="note" maxlength="500" required></textarea></label><button class="pi-button">Save status</button>`,async form=>{
+          await piRequest("initiatives",{action:"followup_status",team:f.team,board:f.board,story:f.story,id:f.id,previous:f.status,status:form.get("status"),evidence:form.get("note")});
+          await loadInitiatives();
+        });
+      });
+    }
+    root.querySelectorAll("details").forEach(d=>d.open=(linked&&d.id==="sprint-followups")||open.has(d.querySelector("summary").innerText));
     root.onclick=async event=>{
       const button=event.target.closest("[data-initiative]");
       if(!button)return;

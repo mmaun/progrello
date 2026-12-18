@@ -253,6 +253,19 @@ class Coordination(unittest.TestCase):
         self.assertEqual((s['start'],s['end']),(day,later))
         self.assertEqual(b['activity'][-1]['actor'],'Progrello')
 
+    def test_final_independent_findings_are_scoped(self):
+        self.c['results']['A']=dict(at='v2',revision=True,files=['tests'],review='Ready')
+        req=dict(member='QA',date=self.day,story='A',review=True,scope=self.a['scope'],at=cm.pi.now(),
+                 submission='v2',recipient_ref='verified')
+        self.b['execution']['consults']={'check':req}
+        event=dict(kind='peer_review',id='s',version='check',member='QA',story='A')
+        execution.accept(self.state,'blue',event,dict(reply='One remaining gap',findings=[
+            dict(priority='P0',title='No validation'),dict(priority='P3',title='Clarify labels')]),[])
+        story=self.b['stories'][0]
+        self.assertEqual(story['status'],'Blocked')
+        self.assertEqual(len(story['backlog_followups']),1)
+        self.assertFalse(cm.consult_valid(self.b,dict(req,submission='v1'),self.day))
+
     def test_preparation_and_handover_are_separate_from_review(self):
         day=self.day
         b=self.b

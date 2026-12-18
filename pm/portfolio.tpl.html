@@ -33,7 +33,7 @@ const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",
 const by=(arr,k)=>Object.fromEntries(arr.map(x=>[x[k],x]));
 const E=by(P.epics,"id"),F=by(P.features,"id"),S=by(P.stories,"id"),T=by(P.tasks,"id"),MS=by(P.milestones,"id"),TH=by(P.strategy.themes,"id"),VS=by(P.value_streams,"id"),PR=by(P.products,"id");
 const C=by(P.capabilities||[],"id");
-const TABS=[["overview","Overview"],["strategy","Strategy"],["streams","Value streams"],["teams","Teams"],["sprints","Sprints"],["backlog","Backlog"],["roadmap","Roadmap"],["calendar","Calendar"],["flow","Flow"],["risks","Risks & Decisions"],["settings","Settings"]];
+const TABS=[["overview","Overview"],["strategy","Strategy"],["streams","Value streams"],["teams","Teams"],["sprints","Sprints"],["kanban","Kanban"],["backlog","Backlog"],["roadmap","Roadmap"],["calendar","Calendar"],["flow","Flow"],["risks","Risks & Decisions"],["settings","Settings"]];
 const KAN=["Funnel","Reviewing","Analysing","Ready","Implementing","Done"];
 let st={tab:"overview",f:{},backlogOpen:new Set(),roadmapOpen:new Set(),streamView:"operational",overviewView:"progress",overviewEpic:null,strategyView:"north-star",strategySelected:null};
 function chip(t,c){return `<span class="chip c-${c||"slate"}">${esc(t)}</span>`}
@@ -109,7 +109,7 @@ function overviewEpicButton(epic,selected,content,cls=""){
   return `<button type="button" class="overview-epic ${cls}" data-overview-epic="${esc(epic.id)}" aria-pressed="${epic.id===selected?.id}">${content}</button>`;
 }
 
-const navSymbols={ask:"spark",overview:"grid",strategy:"compass",streams:"layers",teams:"users",sprints:"bolt",backlog:"list",roadmap:"road",calendar:"date",flow:"trend",risks:"shield",settings:"sliders"};
+const navSymbols={ask:"spark",overview:"grid",strategy:"compass",streams:"layers",teams:"users",sprints:"bolt",kanban:"layers",backlog:"list",roadmap:"road",calendar:"date",flow:"trend",risks:"shield",settings:"sliders"};
 function setAppearance(light){
   document.documentElement.dataset.mode=light?"light":"dark";
   $("#appearance").innerHTML=strategyIcon(light?"moon":"sun")+(light?"Dark":"Light");
@@ -170,38 +170,6 @@ async function showProgrammeBrief(){
     if(box.isConnected)setTimeout(refresh,60000);
   };
   await refresh();
-}
-
-async function coordinationControls(box,body){
-  try{
-    const data=await piRequest("programme-brief",body);
-    if(!box.isConnected)return;
-    box.innerHTML=`<h3>Sprint coordination</h3>
-      <p class="mut">Uses your Claude allowance. Up to ${data.cap} requests per sprint per day within the shared limit. Spending, pushes, merges, deployments, permissions and scope stay with you.</p>
-      ${data.teams.map((b,i)=>`<form class="v3-row" data-index="${i}">
-        <div class="section-title"><strong>${esc(P.teams.find(t=>t.id===b.team)?.name||b.team)} · ${esc(b.name)}</strong>
-        ${chip(b.active?"Active":b.enabled?"Paused":"Off",b.active?"teal":"slate")}</div>
-        <label><input type="checkbox" name="coordinate" ${b.enabled?"checked":""}> Coordinate risks with the PO and owners. Exchange dates and receipt status on confirmed team links.</label>
-        <label><input type="checkbox" name="reviews" ${b.reviews?"checked":""}> Allow a PO-nominated teammate to review supplied evidence after confirming availability.</label>
-        ${!data.enabled||!b.eligible?"<p>Check Programme Manager, clarification, sprint approval, PO pairing and delegated check-in and routing permissions.</p>":""}
-        <button class="pi-button pi-secondary" ${!b.enabled&&(!data.enabled||!b.eligible)?"disabled":""}>Save for this sprint</button>
-        ${body?.board===b.id?"<small>Saved</small>":""}</form>`).join("")||"<p>No active sprints.</p>"}<p role="status"></p>`;
-    for(const form of box.querySelectorAll("form")){
-      const f=form.elements;
-      f.coordinate.onchange=()=>{f.reviews.disabled=!f.coordinate.checked};
-      f.coordinate.onchange();
-      form.onsubmit=e=>{
-        e.preventDefault();
-        const b=data.teams[form.dataset.index];
-        form.querySelector("button").disabled=true;
-        coordinationControls(box,{team:b.team,board:b.id,enabled:f.coordinate.checked,reviews:f.coordinate.checked&&f.reviews.checked});
-      };
-    }
-  }catch(e){
-    const status=box.querySelector("[role=status]")||box;
-    status.textContent=e.message;
-    for(const button of box.querySelectorAll("button"))button.disabled=false;
-  }
 }
 
 async function showPOWork(){
@@ -636,20 +604,20 @@ function sel(k,label,opts){
 function backlogFeature(feature){
   const stories=feature.stories.map(id=>S[id]).filter(Boolean);
   return `<details class="backlog-branch backlog-feature" data-backlog-branch="${esc(feature.id)}"${st.backlogOpen.has(feature.id)?" open":""}>
-    <summary class="backlog-branch-row">
+    <summary class="backlog-branch-row" data-kb-source="${esc(feature.id)}" data-kb-kind="feature">
       <span class="backlog-chevron" aria-hidden="true"></span>
       <span class="backlog-branch-title"><strong>${esc(feature.title)}</strong>
-        <span class="backlog-meta">${stories.length} ${stories.length===1?"story":"stories"}</span></span>
+        <span class="backlog-meta">${stories.length} ${stories.length===1?"story":"stories"}</span>${kbMoveButton()}</span>
       <span class="backlog-state">${chip(feature.rollup.delivery,dc(feature.rollup.delivery))}</span>
     </summary>
     <div class="backlog-children backlog-feature-children">
       <div class="section-title backlog-branch-heading"><h3>Stories</h3>${routeLink("feature",feature.id,"Feature details →")}</div>
-      ${stories.length?`<ul class="backlog-stories">${stories.map(story=>`<li>
+      ${stories.length?`<ul class="backlog-stories">${stories.map(story=>`<li class="kb-backlog-row" data-kb-source="${esc(story.id)}" data-kb-kind="story">
         <a class="backlog-story" href="${routeHref("story",story.id)}">
           <span><span class="backlog-story-id">${esc(story.original_id)}</span><strong>${esc(story.title)}</strong></span>
           <span class="backlog-state">${story.blocked?chip("Blocked","red"):""}${chip(story.delivery,dc(story.delivery))}</span>
           <span class="arrow" aria-hidden="true">→</span>
-        </a>
+        </a>${kbMoveButton()}
       </li>`).join("")}</ul>`:'<p class="sm mut backlog-empty">No stories recorded for this feature.</p>'}
     </div>
   </details>`;
@@ -1672,6 +1640,11 @@ function connectionPanel(team){
          <small>${labelFor(p.name)===p.role?"":esc(p.role)+" · "}${esc(p.provider)}</small><h3>${member(p.name)}</h3>
          ${chip(p.paused?"Paused":p.verified?p.exchange?.state||"Untested":p.link,p.verified&&p.exchange?.verified&&!p.paused?"teal":"amber")}
          ${p.exchange?.at?`<small>Mailbox check ${stamp(p.exchange.at)}</small>`:""}
+         ${p.reference&&p.verified&&p.provider==="Claude Code"&&!p.paused?`<details data-ref="${esc(p.reference)}"><summary>Check this session</summary>
+         <p>Paste this into the paired terminal first. A temporary relay will supply the exact file path.</p>
+         <textarea readonly rows="5" aria-label="One-time session check" onclick="this.select()">I authorise one new Progrello identity check only. Read only the new assignment.json in the Progrello receipts folder identified by the relay. Check operation terminal, kind channel_probe, team ${esc(team.id)}, member ${esc(p.name)}, bound_id ${esc(p.reference)}, read_only true and release false. If matched, return the challenge once in this terminal using the supplied reply tag, or write only the challenge to a new adjacent reply.json if permitted. Never overwrite a file. No commands, changes, work or approvals.</textarea>
+         ${button("test_session","Send one check")}</details>`:""}
+         ${p.exchange?.state==="Claude sign-in required"?"<p>Run <code>claude auth login</code> in the desktop account running this connector. Progrello rechecks the same session automatically.</p>":""}
          ${p.exchange?.state==="Mailbox read unavailable"||p.exchange?.state==="Terminal reply only"?"<p>Check the mailbox file prompt in this session. Allow only the assigned request and reply files.</p>":""}
          ${p.reference?`<p class="mut">${esc(p.activity)} · ID <code>${esc(p.reference)}</code></p>`:""}
          <p class="mut">${p.last?"Last inbox read "+stamp(p.last):"Session · "+esc(p.activity)}</p>
@@ -1688,7 +1661,7 @@ function connectionPanel(team){
     const btn=e.target.closest("[data-operation]");
     if(!btn)return;
     const card=btn.closest("[data-name]");
-    load({action:btn.dataset.operation,token:btn.closest("[data-candidate]")?.dataset.candidate,name:card?.dataset.name,job:btn.closest("[data-job]")?.dataset.job,hours:Number(card?.querySelector("input")?.value)});
+    load({action:btn.dataset.operation,reference:btn.closest("[data-ref]")?.dataset.ref,token:btn.closest("[data-candidate]")?.dataset.candidate,name:card?.dataset.name,job:btn.closest("[data-job]")?.dataset.job,hours:Number(card?.querySelector("input")?.value)});
   };
   load();
 }
@@ -1698,41 +1671,102 @@ async function programmePanel(){
   if(!root||root.dataset.ready)return;
   root.dataset.ready="1";
   const when=at=>new Date(at).toLocaleString("en-GB",{dateStyle:"medium",timeStyle:"short"});
-  const teamName=k=>P.teams.find(t=>t.id===k)?.name||k;
-  async function render(body){
+  const name=k=>P.teams.find(t=>t.id===k)?.name||k;
+  const options={enabled:"PO coordination",reviews:"Independent evidence reviews",recovery:"Blocker follow-up",early:"Early starts"};
+  const toggle=(key,label,on,disabled=false)=>`<label class="pm-line"><span>${esc(label)}</span><input type="checkbox" role="switch" name="${key}" ${on?"checked":""} ${disabled?"disabled":""}></label>`;
+  const number=(k,label,val,min,max)=>`<label class="pm-line"><span>${label}</span><input type="number" name="${k}" min="${min}" max="${max}" required value="${val}"></label>`;
+  let selectedScope="";
+  async function render(msg=""){
     try{
-      const d=await piRequest("programme",body);
+      const [d,c]=await Promise.all([piRequest("programme"),piRequest("programme-brief")]);
       if(!root.isConnected)return;
-      const current=d.runs[0], failed=d.runs.some(r=>["failed","interrupted"].includes(r.state));
-      const status=!d.running?"Scheduler off":!d.enabled?"Off":d.error||failed?"Check activity":current?.state==="working"?"Reviewing":d.calls>=d.daily_limit?"Daily limit reached":"Listening";
-      root.innerHTML=`<article class="spbox"><div class="section-title"><strong>V3 · Programme Manager</strong>${chip(status,status==="Listening"?"teal":"amber")}</div>
-        <p class="mut">All teams · Local memory. Selected sprint context goes to Claude using your signed-in subscription. No code or release permissions.</p>
-        <form><p><label><input type="checkbox" name="enabled" ${d.enabled?"checked":""}> Review sprint messages and sync explicit PO acceptance to Done</label></p>
-        <p><label><input type="checkbox" name="clarify" ${d.clarify?"checked":""}> Allow read-only clarification and one daily PO risk check per authorised sprint</label></p>
-        <div class="row"><label>Daily AI calls <input name="limit" type="number" min="1" max="100" style="width:5em" required value="${d.daily_limit}"></label>
-        <button class="pi-button" ${d.running?"":"disabled"}>Save</button><span role="status">${body?"Saved":""}</span></div></form></article>
-        <div class="spbox" id="v3-controls"></div>
-        <div class="spbox"><div class="section-title"><strong>Today · UTC</strong><button class="pi-button pi-secondary" data-update>Refresh</button></div>
-        <p>${d.calls} / ${d.daily_limit} calls · ${d.tokens==null?"No usage reported":d.tokens.toLocaleString()+" reported tokens"} · ${d.memories} local records</p>
-        ${d.error?esc(d.error):""}
-        <details ${failed?"open":""}><summary>Recent calls</summary>${d.runs.map(r=>`<p>${esc(teamName(r.team))} · ${esc(when(r.at))} · ${esc(r.error||r.state)}</p>`).join("")}
-        ${failed?'<button class="pi-button pi-secondary" data-retry>Retry failed calls</button>':""}</details></div>
-        <h3>Recent assessments</h3>${d.activity.map(a=>`<details class="spbox"><summary>${esc(teamName(a.team))} · ${esc(a.kind.replace("_"," "))} · ${esc(when(a.at))}</summary>
-        <p>${esc(a.summary)}</p><strong>${esc(a.next)}</strong><p><a href="#/sprints/${encodeURIComponent(a.team)}/${encodeURIComponent(a.board)}">View sprint ↗</a></p></details>`).join("")||'<p class="mut">No assessments yet.</p>'}`;
-      root.querySelector("form").onsubmit=e=>{
-        e.preventDefault();
-        const f=e.target.elements;
-        render({action:"configure",enabled:f.enabled.checked,limit:Number(f.limit.value),clarify:f.clarify.checked});
+      const failed=d.error||d.runs.some(r=>["failed","interrupted"].includes(r.state));
+      const status=!d.running?"Offline":!d.enabled?"Off":failed?"Check activity":d.calls>=d.daily_limit?"Limit reached":"Listening";
+      const scopes=[{level:"defaults",label:"Programme defaults",values:c.defaults||{}},
+        ...P.teams.map(t=>({level:"teams",team:t.id,label:t.name,values:c.overrides[t.id]||{}})),
+        ...c.teams.map(b=>({level:"sprints",team:b.team,board:b.id,label:name(b.team)+" · "+b.name,values:b.override}))];
+      const meter=(label,n,total,extra="")=>`<div class="pm-bar"><div class="pm-line"><span>${esc(label)}</span><small>${esc(extra)} ${total?n+" / "+total:"Paused"}</small></div><progress aria-label="${esc(label)}" value="${Math.min(n,total)}" max="${total||1}" class="${n>=total?"full":""}"></progress></div>`;
+      root.innerHTML=`<div class="pm-line"><b>Automation</b>${chip(status,status==="Listening"?"teal":"amber")}</div>
+      <form id="pm-master">
+        ${toggle("enabled","AI Programme Manager",d.enabled)}
+        ${toggle("clarify","Read-only enquiries",d.clarify)}
+        <details><summary>Daily limits</summary>
+        ${number("limit","AI calls · all teams",d.daily_limit,1,100)}
+        ${number("board_limit","Board checks · per sprint",d.board_limit,0,100)}
+        <small>Board checks count towards AI calls. Set 0 to pause checks. Board limits reset at midnight London time, AI calls at midnight UTC.</small></details>
+        <div class="pm-actions"><span role="status"></span><button type="submit" class="pi-button" ${d.running?"":"disabled"}>Save automation</button></div>
+      </form>
+      <section><div class="pm-line"><b>Coordination</b><select aria-label="Settings scope" id="pm-level">
+      ${["defaults","teams","sprints"].map((level,i)=>`<optgroup label="${["Programme","Teams","Active sprints"][i]}">${scopes.map((s,j)=>s.level===level?`<option value="${j}">${esc(s.label)}${j&&Object.keys(s.values).length?" · Custom":""}</option>`:"").join("")}</optgroup>`).join("")}</select></div>
+      <form id="pm-rules"></form>
+      <details><summary>Permissions</summary><p>Only approved sprints with a verified PO and delegated access can run. Reviewers assess supplied evidence only. Early starts need PO and owner confirmation. Spending, pushes, merges and deployments still need your approval.</p><p>Selected context goes to Claude using your subscription. History stays on this computer.</p></details></section>
+      <section><div class="pm-line"><b>Today</b><button class="pi-button pi-secondary" data-update>Refresh</button></div>
+        ${meter("AI calls",d.calls,d.daily_limit)}
+        ${c.teams.map(b=>meter(name(b.team)+" · "+b.name,b.used,b.limit,!b.enabled?"Off ·":!b.active?"Paused ·":b.used>=b.limit?"Limit reached ·":(b.limit-b.used)+" left ·")).join("")}
+      </section>
+      <details ${failed?"open":""}><summary>Activity</summary><p>${d.memories} local records · ${d.tokens==null?"Tokens unavailable":d.tokens.toLocaleString()+" tokens"}</p>
+      ${esc(d.error||"")}${failed?'<button class="pi-button pi-secondary" data-retry>Retry failed calls</button>':""}
+      <details><summary>Recent calls</summary>${d.runs.map(r=>`<p>${esc(name(r.team))} · ${esc(when(r.at))} · ${esc(r.error||r.state)}</p>`).join("")}</details>
+      ${d.activity.map(a=>`<details><summary>${esc(name(a.team))} · ${esc(a.kind.replace("_"," "))} · ${esc(when(a.at))}</summary><p>${esc(a.summary)}</p><p>${esc(a.next)}</p><a href="#/sprints/${encodeURIComponent(a.team)}/${encodeURIComponent(a.board)}">View sprint ↗</a></details>`).join("")}</details>
+      <div role="status"></div>`;
+      if(msg){
+        const title=root.querySelector(".pm-line b");
+        title.textContent="Automation · Saved";
+        setTimeout(()=>{title.textContent="Automation"},2500);
+      }
+      const rules=root.querySelector("#pm-rules"),selector=root.querySelector("#pm-level");
+      async function save(form,path,body){
+        const feedback=form.querySelector("[role=status]")||root.querySelector("[role=status]");
+        feedback.textContent="Saving…";
+        const btn=form.querySelector("button[type=submit]")||form.querySelector("button");
+        if(btn)btn.disabled=true;
+        try{await piRequest(path,body);await render("Saved")}
+        catch(e){feedback.textContent=e.message;if(btn)btn.disabled=false}
+      }
+      const master=root.querySelector("#pm-master");
+      const dirty=form=>{
+        const actions=form.querySelector(".pm-actions");
+        actions.hidden=!form.querySelector("[data-reset]");
+        form.oninput=()=>{actions.hidden=false};
       };
+      dirty(master);
+      master.onsubmit=e=>{
+        e.preventDefault();const f=master.elements;
+        save(master,"programme",{action:"configure",enabled:f.enabled.checked,clarify:f.clarify.checked,limit:Number(f.limit.value),board_limit:Number(f.board_limit.value)});
+      };
+      function draw(){
+        const s=scopes[selector.selectedIndex],global=s.level==="defaults",v=s.values;
+        const parent=s.level==="sprints"?c.overrides[s.team]||{}:{};
+        const max=Math.min(d.board_limit,parent.limit??100);
+        const allowed=k=>c.defaults?.[k]&&parent[k]!==false;
+        const headline=global?"Current and future eligible sprints":!c.defaults?"Save programme defaults first.":Object.keys(v).length?"Custom restrictions":"Inherited from "+(s.level==="teams"?"programme":"team");
+        rules.innerHTML=`<small>${headline}</small>
+          ${Object.entries(options).map(([k,label])=>global?toggle(k,label,v[k]??false):`<label class="pm-line"><span>${label}</span><select name="${k}"><option value="inherit">Inherit · ${allowed(k)?"On":"Off"}</option><option value="off" ${v[k]===false?"selected":""}>Off</option></select></label>`).join("")}
+          ${global?"":`<label class="pm-line"><span>Daily board checks</span><input name="cap" min="0" max="${max}" type="number" placeholder="≤ ${max}" value="${v.limit==null?"":Math.min(v.limit,max)}"></label>`}
+          <div class="pm-actions"><span role="status"></span>${!global&&Object.keys(v).length?'<button type="button" class="pi-button pi-secondary" data-reset>Use inherited</button>':""}
+          <button type="submit" class="pi-button" ${!d.running||(!global&&!c.defaults)?"disabled":""}>Save ${global?"defaults":s.board?"sprint":"team"}</button></div>`;
+        const send=values=>save(rules,"programme-brief",{action:"preferences",level:s.level,revision:c.revision,team:s.team,board:s.board,values});
+        dirty(rules);
+        if(global&&!c.defaults)rules.querySelector(".pm-actions").hidden=false;
+        const reset=rules.querySelector("[data-reset]");
+        if(reset)reset.onclick=()=>send({});
+        rules.onsubmit=e=>{
+          e.preventDefault();const f=rules.elements,values={};
+          for(const k in options)if(global)values[k]=f[k].checked;else if(f[k].value==="off")values[k]=false;
+          if(!global&&f.cap.value!=="")values.limit=Number(f.cap.value);
+          send(values);
+        };
+      }
+      const scopeKey=s=>JSON.stringify([s.level,s.team,s.board]);
+      selector.selectedIndex=Math.max(0,scopes.findIndex(s=>scopeKey(s)===selectedScope));
+      selector.onchange=()=>{selectedScope=scopeKey(scopes[selector.selectedIndex]);draw()};draw();
       root.querySelector("[data-update]").onclick=()=>render();
-      await coordinationControls(root.querySelector("#v3-controls"));
       const retry=root.querySelector("[data-retry]");
-      if(retry)retry.onclick=()=>render({action:"retry"});
-    }catch(e){root.textContent=e.message;}
+      if(retry)retry.onclick=()=>save(root,"programme",{action:"retry"});
+    }catch(e){root.textContent=e.message}
   }
   await render();
 }
-
 let settingsReturn="#/overview";
 async function remotePanel(action){
   const root=document.getElementById("remote-panel");
@@ -1876,6 +1910,7 @@ async function generateCeremonyPrompt(form){
 
 /* ---------- router ---------- */
 /*__SPRINT_JS__*/
+/*__KANBAN_JS__*/
 /*__TEAM_JS__*/
 /*__INITIATIVES_JS__*/
 /*__AUTHORITY_JS__*/
@@ -2086,7 +2121,13 @@ function startPortfolio(){
     const issues=q.participants.filter(p=>!["PO replied","Queued"].includes(p.status));
     const hold=q.cancelled?"Cancelled":q.error||(!available?"Programme Manager paused":issues.length?issues.map(p=>p.name+" · "+p.status).join(" / "):!waiting.length&&limit&&!comparing?"Daily allowance reached":"");
     const title=hold|| (comparing?"Reviewing the evidence":waiting.length?"Gathering team updates":"Reports ready for review");
-    return `<div class="pg-progress" role="status">
+    const partial=q.interim?.length?`<section class="pg-partial"><strong>Interim sprint overview</strong>
+      ${q.interim.map(t=>`<p><b>${esc(t.name)}</b> · ${t.done}/${t.total} done · ${t.review} in review · ${t.blocked.length} blocked
+        <br><small>${t.received?"PO replied · "+when(t.received):"Saved board only · PO unconfirmed"}${t.updated?" · Last story update "+when(t.updated):""}</small>
+        ${t.blocked.length?`<br>Blocked · ${t.blocked.slice(0,2).map(esc).join(" · ")}`:""}
+        ${t.offline?"<br>Includes offline acceptance. Live readiness unverified.":""}</p>`).join("")}
+      <small>Board figures only. The assessment updates when all Product Owners reply.</small></section>`:"";
+    return `${partial}<div class="pg-progress" role="status">
       <b>${hold?"":'<span class="pg-pulse" aria-hidden="true"><i></i><i></i><i></i></span>'}${esc(title)}</b>
       ${hold?"":`<div>${q.participants.map(p=>`<span>${p.reply?"✓":"○"} ${esc(p.name)}</span>`).join(" ")}</div>`}</div>
       ${q.cancelled?"":`<button data-stop="${esc(q.id)}">Stop waiting</button>${q.error?`<button data-retry="${esc(q.id)}">Retry assessment</button>`:""}`}`;
@@ -2173,7 +2214,7 @@ function startPortfolio(){
 }
 
 if(PI_LOCAL)TABS.splice(1,0,["ask","Ask Progrello"]);
-const pages={ask:askPortfolio,sprints,overview,strategy,streams,teams,backlog,roadmap,calendar,flow,risks,settings};
+const pages={ask:askPortfolio,sprints,kanban:kanbanPage,overview,strategy,streams,teams,backlog,roadmap,calendar,flow,risks,settings};
 const detailsPages={epic:epicPage,capability:capabilityPage,feature:featPage,story:storyPage,task:taskPage,stream:streamProfile};
 
 function render(moveFocus=false){

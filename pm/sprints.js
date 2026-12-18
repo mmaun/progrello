@@ -105,6 +105,18 @@ function sprintActivity(b,today){
   });
 }
 
+// Navigation only. Permission always comes from the original card and server.
+function inboxCategory(c){
+  if(c.lookup||c.routine&&c.advice?.kind==="information")return "info";
+  if(c.routine||c.checking)return "follow";
+  if(c.record_only||c.simulation)return "decision";
+  if(c.confirmation||c.kind==="policy")return "approval";
+  return c.advice?.kind==="information"?"info":"decision";
+}
+function inboxSelection(rows,group,key){
+  const matches=rows.filter(r=>group==="needs"?r.needs:r.group===group);
+  return {matches,selected:matches.find(r=>r.key===key)||matches[0]};
+}
 function managerReviews(b){
   const existing=new Set((b.decision_cards||[]).map(c=>c.id));
   return Object.entries(b.manager_advice||{}).filter(([id,a])=>!existing.has(id)&&a.kind==="decision");
@@ -118,6 +130,17 @@ function sprintFeed(b,brief,standups=[]){
   }
   const lines=(...parts)=>parts.filter(Boolean).join("\n\n");
   const named=(label,t)=>t?label+" · "+t:"";
+  const checks=new Map();
+  for(const s of b.stories||[]){
+    for(const a of s.acceptance_history||[]){
+      if(!checks.has(a.ticket))checks.set(a.ticket,{at:a.at,titles:[],count:0});
+      const c=checks.get(a.ticket);
+      c.titles.push(s.title);
+      c.count+=a.followups.length;
+    }
+    for(const h of s.blocker_history||[])add(h.ticket+s.id,h.at,"Progrello",s.title+" · In progress","Blocker cleared",h.evidence);
+  }
+  for(const [id,c] of checks)add(id,c.at,"Progrello",c.titles.length+" moved to Done · "+c.count+" backlog follow-ups","Board updated",c.titles.join("\n"));
   for(const [i,m] of (brief?.conversation||[]).entries())
     add("plan"+i,m.at,m.kind==="founder"?"You":"PO",m.text||m.goal,"Planning",m.text!==m.goal?m.goal:"");
   for(const [id,r] of Object.entries(x.rounds||{})){
@@ -227,7 +250,11 @@ function sprintFeed(b,brief,standups=[]){
       if(!x.decision_register?.[id]?.events?.length)add("answer"+id,c.at,"Progrello",c.answer,"Programme Manager");
       continue;
     }
-    const waiting=c.waiting?.length?"Awaiting "+c.waiting.join(", "):"";
+    const waiting=(c.waiting||[]).map(n=>{
+      const detail=c.delivery?.[n]||"";
+      return /verification failed|request not sent|not delivered|mismatch|offline|failed|unavailable|sign.in|pairing|retry|rejected|permission|busy/i.test(detail)
+        ?named(n,detail):"Awaiting "+n;
+    }).join(" · ");
     const coverage=c.kind==="checkin"?String(c.replies?.length||0)+"/"+c.members.length+" fresh replies":"";
     add("follow"+id,c.at,"Progrello",[coverage,c.po_delivery||c.status,waiting,c.deadline&&"Due "+c.deadline].filter(Boolean).join(" · "),
         c.attention?"Overdue":c.risk?"Delivery risk":"Coordination",lines(c.title,...Object.entries(c.delivery||{}).map(([name,state])=>named(name,state))));
@@ -295,7 +322,7 @@ function sprintScopeStats(rows){
   const counts=new Map();
   for(const row of rows)counts.set(row.status,(counts.get(row.status)||0)+1);
   const done=completedStates.reduce((total,state)=>total+(counts.get(state)||0),0);
-  return {counts,done,percent:rows.length?Math.floor(done*100/rows.length):null,
+  return {counts,done,percent:rows.length?Math.round(done*100/rows.length):null,
     hours:rows.length&&rows.every(s=>Number.isFinite(s.hours))?rows.reduce((n,s)=>n+s.hours,0):null};
 }
 // Team-local presentation only. Session keys, evidence and form values stay unchanged.
@@ -893,8 +920,8 @@ function sprintWorkspace(team,requested){
       <div role="status"></div>
       <form><textarea rows="2" maxlength="1500" placeholder="Ask a follow-up…" aria-label="Message the PO"></textarea>
       <button class="pi-button" data-send>Send</button></form>
-      <footer><small>Planning only</small><button type="button" class="pi-button pi-secondary" data-verdict="reject">Reject</button>
-      <button type="button" class="pi-button" data-verdict="approve">Approve</button></footer>`;
+      <footer><small>${item.recommendation?"Accept the PO’s proposal for planning only. No work or release is authorised.":"Planning only"}</small><button type="button" class="pi-button pi-secondary" data-verdict="reject">Reject</button>
+      <button type="button" class="pi-button" data-verdict="approve">${item.recommendation?"Approve recommendation":"Approve"}</button></footer>`;
     document.body.append(dialog);
     const el=s=>dialog.querySelector(s),note=el("textarea"),status=el("[role=status]");
     const changed=()=>dialog.close();
@@ -974,7 +1001,7 @@ function sprintWorkspace(team,requested){
   function decisionCards(b,board,items,primary){
     decisionSets.set(b.id,items);
     const row=(d,i)=>{
-      const options=[["approve","Approve","Accept for planning"],["recommend","Recommend","Ask the PO to recommend an option"],["reject","Reject","Request an alternative"],["discuss","Discuss","Ask about trade-offs"]];
+      const options=[["approve",d.recommendation?"Approve recommendation":"Approve","Accept for planning"],["recommend","Recommend","Ask the PO to recommend an option"],["reject","Reject","Request an alternative"],["discuss","Discuss","Ask about trade-offs"]];
       const title=decisionHeading(d.title);
       const active=Object.values(b.decision_chats||{}).find(t=>!t.verdict&&JSON.stringify(t.source)===JSON.stringify(d.source));
       if(active)options[3][1]=active.pending?"Waiting for PO":active.messages.at(-1)?.by==="PO"?"View reply":"Discuss";
@@ -985,6 +1012,7 @@ function sprintWorkspace(team,requested){
           ${d.pi&&!board.follow_up?.busy&&!board.definition_request?`<form data-sp>${field("board",board.id)}${btn("Approve PI mapping exception","pi_exception",true)}</form>`:""}
         </details>
         ${d.recommendation?`<div class="rec-preview">PO · ${display(d.recommendation)}</div>`:""}
+        ${d.recommendation?"<p>Adds this recommendation to your planning draft. Send it to the PO when ready.</p>":""}
         <div role="group" aria-label="Response to decision ${i+1}" class="answer-options">
         ${options.map(([key,label,help])=>`<button type="button" data-answer="${key}" data-index="${i}" title="${help}" aria-pressed="false">${label}</button>`).join("")}
         </div>
@@ -1240,11 +1268,11 @@ function sprintWorkspace(team,requested){
         ${mine?"":`<span aria-hidden="true" class="talk-avatar">${esc(m.who==="Progrello"?"P":m.who==="PO"?"PO":String(labelFor(m.who)).slice(0,2).toUpperCase())}</span>`}
         <div class="talk-body"><div class="po-meta"><strong>${member(m.who)}</strong>${m.kind?`<span>${display(m.kind)}</span>`:""}${m.at?`<time datetime="${esc(m.at)}">${esc(londonTime(m.at))}</time>`:""}</div>
         ${content}${m.extra?`<details data-live-key="extra-${esc(m.id)}"><summary>Details</summary><p>${display(m.extra)}</p></details>`:""}</div></article>`;
-    }).join("")||'<p class="mut">Ask your PO for the latest sprint update.</p>';
+    }).join("")||'<p class="mut">Ask the team for a sprint update.</p>';
   }
   function conversationPosition(){
     const log=root.querySelector(".talk-log");
-    if(!log||log.scrollHeight-log.clientHeight-log.scrollTop<40)return null;
+    if(!log||!log.clientWidth||log.scrollHeight-log.clientHeight-log.scrollTop<40)return null;
     const anchor=[...log.querySelectorAll("[data-message]")].find(n=>n.offsetTop+n.offsetHeight>log.scrollTop);
     return {id:anchor?.dataset.message,offset:(anchor?.offsetTop||0)-log.scrollTop,top:log.scrollTop};
   }
@@ -1288,8 +1316,7 @@ function sprintWorkspace(team,requested){
     const waiting=activity.filter(r=>["Held","Waiting","Blocked","Delivery held"].includes(r.label)).length;
     const issues=issue==="Awaiting reply"||recent?"":issue||(c?.phase==="waiting"?m.diagnosis:"");
     const state=today>b.end?"Ended":!a?.enabled?"Paused":issues?"Check progress":c?.phase==="waiting"?(assigned?"Coordinating":review?"Awaiting review":"Waiting"):c?.phase==="auto_review"?"PO reviewing":c?.phase==="auto_plan"?"PO coordinating":recent?"Working":working?"Assigned":"Queued";
-    const count=(b.decision_cards||[]).filter(c=>!c.routine).length;
-    return `<div class="execution-line">${chip(state,state==="Check progress"?"amber":"teal")}<span>${working} live${activity.some(r=>r.tone==="reported")?" · "+activity.filter(r=>r.tone==="reported").length+" reported by PO":""} · ${assigned} assigned or queued</span><span>${review} in review</span><span>${waiting} waiting</span>${offline?`<span>${offline} offline</span>`:""}<span>${count} decision${count===1?"":"s"}</span><span>${display(ready)}</span>${m.checked?`<span>Checked ${esc(londonTime(m.checked))}</span>`:""}</div>
+    return `<div class="execution-line">${chip(state,state==="Check progress"?"amber":"teal")}<span>${working} live${activity.some(r=>r.tone==="reported")?" · "+activity.filter(r=>r.tone==="reported").length+" reported by PO":""} · ${assigned} assigned or queued</span><span>${review} in review</span><span>${waiting} waiting</span>${offline?`<span>${offline} offline</span>`:""}<button type="button" class="ib-jump" data-inbox-jump>Sprint inbox ↓</button><span>${display(ready)}</span>${m.checked?`<span>Checked ${esc(londonTime(m.checked))}</span>`:""}</div>
       ${alerts.length?`<a class="mut" href="#/settings/connections/${encodeURIComponent(b.team)}">${chip(overdue.some(h=>h.founder_at)?"Delivery overdue":"Delivery blocked","amber")} ${alerts.map(member).join(", ")} · Check connections ↗</a>`:""}
       ${failedLinks.length?`<a class="mut" href="#/settings/connections/${encodeURIComponent(b.team)}">${chip("Mailbox check failed","amber")} ${failedLinks.map(l=>member(l.name)+(l.exchange.read_only?" (read-only replies available)":"")).join(", ")} · Check connections ↗</a>`:""}
       <div class="sprint-people">${strip}</div>
@@ -1306,19 +1333,17 @@ function sprintWorkspace(team,requested){
   function decisionHistory(b){
     const x=b.execution;
     const entries=Object.entries(x.decision_register||{}).filter(([id,r])=>r.events.length&&x.inbound[id]);
-    if(!entries.length)return "";
-    return `<details class="decision-history" data-live-key="history-${esc(b.id)}"><summary>Decision history · ${entries.length}</summary>
-      ${entries.sort((a,b)=>b[1].at.localeCompare(a[1].at)).map(([id,r])=>{
+    return entries.sort((a,b)=>b[1].at.localeCompare(a[1].at)).map(([id,r])=>{
         const m=x.inbound[id];
-        const title=r.label||(r.state==="answered"?"Information request":founderContext({kind:"history",title:"PO",text:m.text}).title);
-        return `<details data-live-key="history-${esc(id)}"><summary>${esc(title)} · ${esc(outcomeLabel(r.state))}</summary>
-
+        const title=r.label||b.manager_advice?.[id]?.title||(r.state==="answered"?"Information request":founderContext({kind:"history",title:"PO",text:m.text}).title);
+        return {key:"history-"+id,group:"history",title,meta:outcomeLabel(r.state),at:r.at,
+          body:`
         ${[...r.events].reverse().map(e=>{
           const proof=x.inbound[e.source||e.evidence];
           return `<p><strong>${esc(outcomeLabel(e.state))} ${display(e.option)}</strong> · ${display(e.origin)} · ${esc(dateLabel(e.at.slice(0,10)))}<br>${display(e.detail)}</p>
-          ${proof?`<p class="mut">PO · ${esc(dateLabel(proof.at.slice(0,10)))} · ${display(proof.text)}</p>`:""}`;
-        }).join("")}<details data-live-key="question-${esc(id)}"><summary>Original question · ${esc(dateLabel(m.at.slice(0,10)))}</summary><p>${display(m.text)}</p><small>${esc(r.ref)}</small></details></details>`;
-      }).join("")}</details>`;
+          ${proof?`<details><summary>Supporting update · ${esc(dateLabel(proof.at.slice(0,10)))}</summary><p>${display(proof.text)}</p></details>`:""}`;
+        }).join("")}<details data-live-key="question-${esc(id)}"><summary>Original question · ${esc(dateLabel(m.at.slice(0,10)))}</summary><p>${display(m.text)}</p><small>${esc(r.ref)}</small></details>`};
+      });
   }
   function resolutionForm(b,c){
     const x=b.execution,r=x.decision_register?.[c.id];
@@ -1333,13 +1358,13 @@ function sprintWorkspace(team,requested){
   }
   function poDecisionCards(b){
     const cards=b.decision_cards||[];
-    const flagged=managerReviews(b);
-    if(!cards.length&&!flagged.length)return "";
-    const decisions=cards.filter(c=>!c.routine), routine=cards.filter(c=>c.routine);
-    const render=rows=>rows.map(c=>{
-        const brief=founderContext(c);
-        return `<details data-live-key="decision-${esc(c.id)}" data-decision="${esc(c.id)}" data-revision="${esc(c.revision)}">
-      <summary><strong>${display(c.routine&&c.advice&&brief.title==="Clarify the request"?(c.advice.kind==="incident"?"Investigate a reported incident":"Gather information"):brief.title)}</strong> <span class="mut">· ${member(brief.owner)} · ${esc(dateLabel(c.at.slice(0,10)))}</span></summary>
+    return cards.map(c=>{
+      const brief=founderContext(c);
+      const title=c.routine&&c.advice&&brief.title==="Clarify the request"?
+        (c.advice.kind==="incident"?"Investigate a reported incident":"Gather information"):brief.title;
+      return {key:"decision-"+c.id,group:inboxCategory(c),needs:!c.routine&&!c.lookup&&!c.checking,
+        title,meta:brief.owner,at:c.at,body:`
+      <div data-decision="${esc(c.id)}" data-revision="${esc(c.revision)}">
       ${c.simulation?'<small>Simulation only · No authority granted</small>':""}
       ${c.route?`<a href="#/sprints/${encodeURIComponent(c.route.team)}">Open ${esc(c.route.name)} ↗</a>`:""}
       ${c.related?.length?`<small>${c.related.length} linked reminder(s)</small>`:""}
@@ -1347,7 +1372,7 @@ function sprintWorkspace(team,requested){
       <p>${display(c.advice.summary)}</p><p class="decision-next">${display(c.advice.next)}</p>`:
       `<p>${display(brief.context)}</p>
       <p class="decision-next">${display(c.attention?outcomeLabel(c.attention)+" · Review the remaining decision.":brief.next)}</p>`}
-      ${c.confirmation?.member?`<small>One time · Sent to the PO · No automatic execution</small>`:c.confirmation?`<p>${display(c.confirmation.scope)}</p>`:""}
+      ${c.confirmation?.member?`<small>One time · Sent to the PO · No automatic execution</small><p>${display(c.confirmation.scope)}</p>`:c.confirmation?`<p>${display(c.confirmation.scope)}</p>`:""}
       ${c.kind==="message"?`<details class="decision-source" data-live-key="source-${esc(c.id)}"><summary>Original PO message</summary><p>${display(c.text)}</p></details>`:""}
       ${c.advice?.sources?.length?`<details><summary>Supporting records · ${c.advice.sources.length}</summary>${c.advice.sources.map(s=>`<p><small>${esc(s.type)} · ${esc((s.at||"").slice(0,10))}</small><br>${display(s.text)}</p>`).join("")}</details>`:""}
       ${c.reason&&!c.checking?`<p class="mut">${display(c.reason)}</p>`:""}
@@ -1357,11 +1382,8 @@ function sprintWorkspace(team,requested){
       <button type="button" class="pi-button pi-secondary" data-verdict="discuss">Discuss</button></div>`:c.lookup||c.simulation?"":`
       <div class="row">${c.confirmation?`<button type="button" class="pi-button" data-verdict="confirm_scope">${esc(c.confirmation.label||"Approve dev rehearsal")}…</button>`:""}${c.kind==="policy"?'<button type="button" class="pi-button" data-verdict="approve">Approve once</button>':c.can_assess?'<button type="button" class="pi-button" data-verdict="assess">Ask PO to check</button>':""}
       <button type="button" class="pi-button pi-secondary" data-verdict="decline">Decline</button>
-      <button type="button" class="pi-button pi-secondary" data-verdict="discuss">Discuss</button></div>${c.kind==="plan"?"":resolutionForm(b,c)}`}</details>`;}).join("");
-    return `<div class="po-decisions" aria-label="Founder decisions">
-      ${decisions.length?`<small>Needs your decision · ${decisions.length}</small>${render(decisions)}`:""}
-      ${flagged.map(([id,a])=>`<details data-live-key="flag-${esc(id)}"><summary>AI suggests review · ${display(a.summary.length>76?a.summary.slice(0,73).replace(/\s+\S*$/,"")+"…":a.summary)}</summary><p>${display(a.summary)}</p><p>${display(a.next)}</p><p class="mut">${display(b.execution.inbound[id].text)}</p></details>`).join("")}
-      ${routine.length?`<details data-live-key="manager-routine"><summary>Operational follow-up · ${routine.length}</summary>${render(routine)}</details>`:""}</div>`;
+      <button type="button" class="pi-button pi-secondary" data-verdict="discuss">Discuss</button></div>${c.kind==="plan"?"":resolutionForm(b,c)}`}</div>`};
+    });
   }
   function scheduleChoices(b){
     return b.stories.filter(s=>{
@@ -1373,11 +1395,11 @@ function sprintWorkspace(team,requested){
     return scheduleChoices(b).map(s=>{
       const f=b.execution.forecasts[s.id];
       const allowed=f.end>=today&&f.end<=b.end&&f.end>=s.start;
-      return `<details class="po-decisions" data-live-key="date-${esc(s.id)}">
-        <summary>${display(s.title)} · ${esc(dateLabel(s.end))} → ${esc(dateLabel(f.end))}?</summary>
+      return {key:"date-"+s.id,group:"decision",needs:true,title:s.title,meta:"Schedule change",at:f.at,
+        body:`<strong>${esc(dateLabel(s.end))} → ${esc(dateLabel(f.end))}?</strong>
         <p>${display(f.evidence)}</p><form class="row" data-sp>${field("board",b.id)}${field("story",s.id)}${field("forecast",f.end)}
-        ${allowed?btn("Approve new date","accept_forecast"):"Replanning required"}${btn("Keep approved date","keep_commitment",true)}</form></details>`;
-    }).join("");
+        ${allowed?btn("Approve new date","accept_forecast"):"Replanning required"}${btn("Keep approved date","keep_commitment",true)}</form>`};
+    });
   }
   function poHealth(b){
     const ch=b.execution.channel;
@@ -1388,24 +1410,141 @@ function sprintWorkspace(team,requested){
     if(ch.checked&&(!ch.live||Date.now()/1000-ch.checked>150))return "Offline";
     return ch.checked&&ch.received&&!ch.pending?"Two-way connected":"Awaiting confirmation";
   }
+  function needsFollowUp(s){
+    return s.resolution?.length&&(!completedStates.includes(s.status)||s.resolution.at(-1).label==="Conflicting evidence");
+  }
+  function resolutionView(s,inbox=false){
+    const rows=s.resolution||[],r=rows[rows.length-1];
+    if(!r)return "";
+    const when=at=>new Date(at).toLocaleString("en-GB",{timeZone:"Europe/London",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+    const log=changes=>changes.slice().reverse().map(h=>`<p><small>${esc(when(h.at))}</small> · ${esc(h.label)} · ${display(readable(h.detail))}</p>`).join("");
+    const due=r.due?" · "+esc(when(r.due))+" London":"";
+    if(inbox)return `<p>${display(readable(r.detail))}</p>
+      ${r.action?`<p class="decision-next">${display(r.action)}${due}</p>`:due}
+      ${rows.length>1?`<details data-live-key="prior-${esc(s.id)}"><summary>Earlier updates · ${rows.length-1}</summary>${log(rows.slice(0,-1))}</details>`:""}`;
+    return `<details class="sp-resolution"><summary>${display(s.title)} · ${esc(r.label)}${r.action?" · "+esc(r.action):""}${due}</summary>${log(rows)}</details>`;
+  }
+  // One inbox per mounted sprint. Stable keys survive polling and reordering.
+  const inboxLabels={needs:"Needs you",decision:"Decisions",approval:"Approvals",info:"Info requests",follow:"Follow-ups",history:"Decision history",chat:"Team chat"};
+  const inboxIcons={
+    needs:"M6 4h12l4 10v6H2v-6zM2 14h6l2 3h4l2-3h6",
+    decision:"M12 21V12M12 14L5 7M12 14l7-7M5 12V5h6M13 5h6v7",
+    approval:"M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8 11l3 3 5-6",
+    info:"M4 4h16v13H9l-5 4zM10 9a2 2 0 1 1 3 1.7l-1 1M12 14h.01",
+    follow:"M4 11a8 8 0 1 1 2 7M4 5v6h6M8 12l3 3 5-6",
+    history:"M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v6l4 2",
+    chat:"M20 12a8 8 0 0 1-8 8H4l1-5a8 8 0 1 1 15-3M8 11h8M8 14h4"
+  };
+  const inboxIcon=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${inboxIcons[k]}"/></svg>`;
+  let inboxRows=[],inboxBoard,inboxGroup="needs",inboxKey,inboxPage="home";
+  function sprintInbox(b,today,chat){
+    if(inboxBoard!==b.id){
+      inboxBoard=b.id;inboxGroup="needs";inboxPage="home";inboxKey=null;
+    }
+    inboxRows=[...poDecisionCards(b),...scheduleCards(b,today)];
+    for(const s of b.stories){
+      const gap=b.execution.board_gaps?.[s.id];
+      if(!completedStates.includes(s.status)&&s.status!=="Deferred"&&gap?.question)
+        inboxRows.push({key:"gap-"+s.id,group:"info",needs:true,title:s.title,meta:s.owner||"PO",at:gap.at,
+          body:`<p>${display(gap.question)}</p><button type="button" class="pi-button" data-gap-reply>Reply in team chat</button>`});
+      if(needsFollowUp(s))inboxRows.push({key:"auto-"+s.id,group:"follow",title:s.title,
+        meta:s.resolution.at(-1).label,at:s.resolution.at(-1).at,body:resolutionView(s,true)});
+    }
+    for(const [id,a] of managerReviews(b)){
+      const m=b.execution.inbound?.[id];
+      if(!m||["approved","external","obsolete","declined","answered","duplicate","simulated","recorded"].includes(b.execution.decision_register?.[id]?.state))continue;
+      inboxRows.push({key:"flag-"+id,group:"follow",title:a.title||a.summary,meta:"AI suggests review",at:m.at,
+        body:`<p>${display(a.summary)}</p><p class="decision-next">${display(a.next)}</p><details><summary>Original message</summary>${display(m.text)}</details>`});
+    }
+    inboxRows.push(...decisionHistory(b));
+    inboxRows.sort((a,b)=>String(b.at||"").localeCompare(String(a.at||"")));
+    const count=k=>inboxSelection(inboxRows,k).matches.length;
+    const n=count("needs");
+    if(inboxPage==="home"){
+      inboxGroup=n?"needs":inboxRows.find(r=>r.group!=="history")?.group||inboxRows[0]?.group||"needs";
+      inboxKey=null;
+    }
+    const button=(k,hint="")=>`<button type="button" data-inbox-group="${k}">${inboxIcon(k)}<span>${inboxLabels[k]}${hint?`<small>${hint}</small>`:""}</span>${k==="chat"?"":`<b>${count(k)}</b>`}</button>`;
+    const ask=`<button type="button" class="pi-button ib-ask" data-inbox-group="chat">${inboxIcon("chat")} Ask the team</button>`;
+    const title=r=>`<strong>${display(r.title)}</strong>`;
+    const next=inboxRows.find(r=>r.needs);
+    const tag=r=>`<div class="ib-tag ib-${r.group}">${inboxIcon(r.group)}${({decision:"Decision",approval:"Approval",info:"Info request",history:"History",follow:"Follow-up"})[r.group]}${r.at?`<time>${esc(dateLabel(r.at.slice(0,10)))}</time>`:""}</div>`;
+    return `<section class="sp-feedback po-chat ib" aria-label="Sprint inbox">
+      <div class="ib-heading" tabindex="-1"><h2>Sprint inbox</h2><button type="button" data-inbox-group="needs" class="ib-count ${n?"":"ib-clear"}">${n?n+(n===1?" needs you":" need you"):"No action needed"}</button>${ask}</div>
+      <div class="ib-layout">
+        <nav class="ib-nav" aria-label="Sprint inbox categories">
+          ${button("needs")}${button("decision","Choose a direction")}${button("approval","Grant permission")}
+          ${button("info","Team questions")}${button("follow","Team activity")}${button("history")}${button("chat")}
+          <div class="ib-next">${next?`<button type="button" data-inbox-group="needs">Up next <span>View all →</span></button>
+          <button type="button" data-next-item="${esc(next.key)}">${inboxIcon(next.group)}<span>${title(next)}<small>${member(next.meta)}</small></span></button>`:""}${ask}</div>
+        </nav>
+        <button type="button" class="ib-back" data-inbox-back>‹ Inbox</button>
+        <div class="ib-queue" tabindex="-1"><h3></h3>
+          ${inboxRows.map(r=>`<button type="button" data-inbox-item="${esc(r.key)}">${tag(r)}${title(r)}<small>${member(r.meta)}</small></button>`).join("")}
+          <p class="mut" data-ib-empty>No items here.</p>
+        </div>
+        <div class="ib-reader" tabindex="-1">
+          ${inboxRows.map(r=>`<div class="ib-detail po-decisions" data-item="${esc(r.key)}" hidden>${tag(r)}<small>${member(r.meta)}</small><h3>${display(r.title)}</h3>${r.body}</div>`).join("")}
+          <div class="ib-empty" data-ib-empty>${inboxIcon("needs")}<h3>Nothing waiting here</h3>${ask}</div>
+        </div>
+        <div class="ib-chat" hidden>${chat}</div>
+      </div></section>`;
+  }
+  function updateInbox(){
+    const box=root.querySelector(".ib");
+    if(!box)return;
+    const chat=inboxPage==="chat";
+    const {matches,selected}=inboxSelection(inboxRows,inboxGroup,inboxKey);
+    if(inboxPage==="detail"&&inboxKey!==selected?.key)inboxPage="list";
+    inboxKey=selected?.key;
+    box.dataset.page=inboxPage;
+    const visible=new Set(matches.map(r=>r.key));
+    box.querySelector(".ib-queue h3").textContent=inboxLabels[inboxGroup];
+    box.querySelector(".ib-back").textContent=inboxPage==="detail"?"‹ "+inboxLabels[inboxGroup]:"‹ Inbox";
+    box.querySelector(".ib-chat").hidden=!chat;
+    for(const el of box.querySelectorAll(".ib-queue,.ib-reader"))el.hidden=chat;
+    for(const el of box.querySelectorAll("[data-ib-empty]"))el.hidden=!!selected;
+    for(const el of box.querySelectorAll(".ib-nav > button"))
+      el.setAttribute("aria-pressed",String(el.dataset.inboxGroup===(chat?"chat":inboxGroup)));
+    for(const el of box.querySelectorAll("[data-inbox-item]")){
+      el.hidden=!visible.has(el.dataset.inboxItem);
+      el.setAttribute("aria-pressed",String(el.dataset.inboxItem===inboxKey));
+    }
+    for(const el of box.querySelectorAll(".ib-detail"))el.hidden=el.dataset.item!==inboxKey;
+  }
+  function navigateInbox(page,group=inboxGroup,key=inboxKey){
+    const box=root.querySelector(".ib");
+    if(!box)return;
+    inboxPage=page;inboxGroup=group;inboxKey=key;
+    updateInbox();
+    const target=box.querySelector(page==="chat"?".talk-log":page==="detail"?".ib-reader":page==="list"?".ib-queue":".ib-heading");
+    if(page==="chat")restorePosition(null);
+    if(page==="list")box.querySelector(".ib-queue").scrollTop=0;
+    if(page==="detail"||page==="list"){
+      const detail=box.querySelector(".ib-detail:not([hidden])");
+      if(detail)detail.scrollTop=0;
+    }
+    target?.focus({preventScroll:true});
+    if(box.getBoundingClientRect().top<0||box.getBoundingClientRect().bottom>innerHeight)
+      box.scrollIntoView({block:"start"});
+  }
+
   function sprintChat(b,feed,today){
     const pending=progressPending(b);
     const label=poHealth(b),online=label==="Two-way connected";
-    return `<section class="spbox sp-feedback po-chat">
-      <div class="talk-head"><h2>Ask your PO</h2>${chip(label,online?"teal":"amber")}</div>
+    return sprintInbox(b,today,`<div class="talk-head"><h2>Ask the team</h2>${chip(label,online?"teal":"amber")}</div>
       <div class="talk-window"><div class="talk-log" role="log" aria-label="Sprint conversation" tabindex="0" aria-live="polite">${chatStream(feed,today)}</div>
       <button type="button" data-latest hidden>↓ Latest</button></div>
-      ${scheduleCards(b,today)}${poDecisionCards(b)}${decisionHistory(b)}
       ${!b.po_online?"Connect your PO to receive replies.":today>b.end?"Sprint ended":today<b.start?"Sprint has not started.":`
       <div class="suggest-grid"><button type="button" data-ask-po="${esc(sprintProgressQuestion)}" data-progress-board="${esc(b.id)}" title="Send a progress request to your PO" ${pending?"disabled":""}>${pending?"Update requested":"Progress update"}</button>
       <button type="button" data-ask-po="What is blocked, who owns each blocker and what is the next step?">Blockers</button>
-      <button type="button" data-ask-po="Which decisions need my input now? Give your recommendation and deadline for each.">My decisions</button></div>
+      <button type="button" data-inbox-group="needs">My decisions</button></div>
       <div data-discussion hidden><span></span> <button type="button" class="pi-button pi-secondary" data-stop-discussion>Cancel</button></div>
       <form data-sp data-po-chat><small data-send-state role="status" aria-live="polite" hidden></small>${field("board",b.id)}
       <div class="mention-menu" id="sprint-mentions" role="listbox" aria-label="Team members" hidden></div>
-      <textarea name="note" aria-label="Message your PO" aria-autocomplete="list" aria-controls="sprint-mentions" placeholder="Ask your PO or type @ to mention a teammate…" rows="1" maxlength="3000" required></textarea>
-      <button name="action" value="sprint_chat" class="chat-send" aria-label="Send to PO" title="Send to PO"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button></form>`}
-    </section>`;
+      <textarea name="note" aria-label="Message the team" aria-autocomplete="list" aria-controls="sprint-mentions" placeholder="Ask or @mention…" rows="1" maxlength="3000" required></textarea>
+      <button name="action" value="sprint_chat" class="chat-send" aria-label="Send message" title="Send message"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button></form>`}
+    `);
   }
   function sprintSettings(b,today){
     const channel=b.execution.channel;
@@ -1474,13 +1613,21 @@ function sprintWorkspace(team,requested){
     }
     function story(s){
       const held=s.status==="Deferred",title=name(s.title,"Untitled story");
+      const newerResult=s.result_record?.at>(b.execution?.board_gaps?.[s.id]?.at||s.updated||"")&&!completedStates.includes(s.status);
       const meta=held?[name(s.epic,"Unlinked epic"),name(s.feature,"Unlinked feature")]:
         [labelFor(s.owner)||"Unassigned",Number.isFinite(s.hours)?s.hours+"h":"Estimate pending",s.start&&s.end?dateLabel(s.start)+" – "+dateLabel(s.end):""];
       return `<details class="ss-story" data-live-key="${key("story",s.id)}"><summary>
         <span>${esc(title)}</span><span class="ss-state">${mark(s.status)}${esc(s.status)}</span></summary>
         <div class="ss-info">${esc(meta.filter(Boolean).join(" · "))}</div>
-        ${s.note?`<p>${s.note_at?`<small>PO · ${esc(dateLabel(s.note_at.slice(0,10)))} · ${esc(londonTime(s.note_at))}</small> `:""}${display(readable(s.note))}</p>`:""}
+        ${s.note&&!newerResult&&!(b.execution?.board_gaps?.[s.id]?.at>(s.note_at||s.updated))?`<p>${s.note_at?`<small>PO · ${esc(dateLabel(s.note_at.slice(0,10)))} · ${esc(londonTime(s.note_at))}</small> `:""}${display(readable(s.note))}</p>`:""}
+        ${s.previous_note?`<details><summary>Earlier story note</summary><p>${display(readable(s.previous_note))}</p></details>`:""}
         ${s.acceptance?`<small>Acceptance criteria</small><p>${display(readable(s.acceptance))}</p>`:""}
+        ${s.result_record?`<details><summary>Evidence received · ${esc(londonTime(s.result_record.at))} London</summary><p>${display(s.result_record.text)}</p></details>`:""}
+        ${resolutionView(s)}
+        ${s.acceptance_history?.length?`<details><summary>Acceptance history</summary>${s.acceptance_history.map(a=>`<p>${esc(a.at.slice(0,10))} · PO · ${display(a.scope)}</p><p>${display(a.reason)}</p>`).join("")}</details>`:""}
+        ${s.backlog_receipt?`<p><a href="#/backlog/decisions/${encodeURIComponent(s.backlog_receipt.id)}">PO backlog decisions · ${esc(s.backlog_receipt.count)} ↗</a></p>`:""}
+        ${s.backlog_followups?`<a href="#/backlog/followups/${encodeURIComponent(b.id)}/${encodeURIComponent(s.id)}">Backlog follow-ups · ${Object.keys(s.backlog_followups).length} ↗</a>`:""}
+        ${!newerResult&&b.execution?.board_gaps?.[s.id]?.at>=(s.note_at||s.updated)&&!completedStates.includes(s.status)?`<p>PO check · ${display(b.execution.board_gaps[s.id].reason)}</p>`:""}
         ${s.existing_id&&(S[s.existing_id]||scopeTitles.has(s.existing_id))?backlogLink(s.existing_id,"Backlog ↗"):""}</details>`;
     }
     function branch(level,title,rows,keys,inside){
@@ -1551,6 +1698,12 @@ function sprintWorkspace(team,requested){
       <button type="button" class="pi-button" data-choose-ready>+ Plan sprint</button>
       ${links}${selected?'<a class="st-backlog" href="#/backlog">Backlog ↗</a>':""}
       </nav>${content}${teamDetails(older)}`;
+    updateInbox();
+    const jump=root.querySelector("[data-inbox-jump]");
+    if(jump){
+      const n=inboxSelection(inboxRows,"needs").matches.length;
+      jump.textContent="Sprint inbox"+(n?" · "+n:"")+" ↓";
+    }
     for(const el of root.querySelectorAll("[data-conversation]")){
       const id=el.dataset.conversation;
       const brief=data.briefs.find(b=>b.id===id);
@@ -1586,6 +1739,7 @@ function sprintWorkspace(team,requested){
       const sending=body?.action==="sprint_chat"||body?.decision==="discuss";
       const focused=note&&document.activeElement===note;
       const position=sending?null:conversationPosition();
+      const inboxOffsets=[...root.querySelectorAll(".ib-queue,.ib-detail:not([hidden])")].map(el=>[el.dataset.item,el.scrollTop]);
       const keepDraft=composer&&(askingProgress||!sending||note.value!==body.note);
       if(!body&&!force&&data&&[...root.querySelectorAll("[data-feedback] textarea")].some(el=>el.value||el===document.activeElement)){
         for(const thread of root.querySelectorAll("[data-thread]")){
@@ -1616,12 +1770,14 @@ function sprintWorkspace(team,requested){
           if(expanded.has(el.dataset.liveKey))el.open=true;
         }
         const freshComposer=root.querySelector("[data-po-chat]");
-        if(keepDraft&&freshComposer){
+        if(keepDraft&&freshComposer&&composer.elements.board.value===freshComposer.elements.board.value){
           if(composer.dataset.request)root.querySelector("[data-discussion]").replaceWith(composer.closest(".po-chat").querySelector("[data-discussion]"));
           freshComposer.replaceWith(composer);
         }
         if(focused||sending)root.querySelector("[data-po-chat] textarea")?.focus({preventScroll:true});
         restorePosition(position);
+        for(const el of root.querySelectorAll(".ib-queue,.ib-detail:not([hidden])"))
+          el.scrollTop=inboxOffsets.find(([key])=>key===el.dataset.item)?.[1]||0;
         for(const f of root.querySelectorAll("[data-feedback]")){
           const value=drafts.get(f.dataset.feedback);
           if(value?.text){f._choices=value.choices;f.dataset.staffing=value.staffing||"";f.dataset.review=value.review||"";f.elements.note.value=value.text;f.elements.note.dispatchEvent(new Event("input",{bubbles:true}))}
@@ -1661,7 +1817,7 @@ function sprintWorkspace(team,requested){
     finally{
       busy=false;
       if(root.isConnected)timer=setTimeout(function poll(){
-        if(root.querySelector(".resolve-choice[open]")||[...root.querySelectorAll("form:not([data-feedback]):not([data-po-chat]) textarea[name=note]")].some(n=>n.value)||root.querySelector("details[open]:not(.sp-feedback):not(.sp-feedback details):not(.execution-panel details):not(.sprint-scope details)")||root.querySelector("input:focus,textarea:focus:not([name=note])")||root.querySelector("textarea[name=brief]")?.value)timer=setTimeout(poll,3000);
+        if([...root.querySelectorAll(".resolve-choice[open]")].some(el=>el.getClientRects().length)||[...root.querySelectorAll("form:not([data-feedback]):not([data-po-chat]) textarea[name=note]")].some(n=>n.value)||root.querySelector("details[open]:not(.sp-feedback):not(.sp-feedback details):not(.execution-panel details):not(.sprint-scope details)")||root.querySelector("input:focus,textarea:focus:not([name=note])")||root.querySelector("textarea[name=brief]")?.value)timer=setTimeout(poll,3000);
         else refresh();
       },data?.briefs.some(b=>b.planning?.state==="running")?2000:7000);
     }
@@ -1698,8 +1854,33 @@ function sprintWorkspace(team,requested){
     if(note._mention)setTimeout(()=>{if(note.isConnected&&document.activeElement!==note)closeMentions(note)},180);
   });
   root.onclick=async e=>{
-    if(e.target.closest("[data-brief-decisions]")){
-      root.querySelector(".po-decisions")?.scrollIntoView({block:"center"});
+    if(e.target.closest("[data-inbox-jump]")){
+      const home=root.querySelector('[data-sprint-view="home"]');
+      if(sprintView!=="home")home.click();
+      navigateInbox("home",inboxRows.some(r=>r.needs)?"needs":inboxRows[0]?.group||"needs",null);
+      root.querySelector(".ib")?.scrollIntoView({block:"start"});
+      return;
+    }
+    const ib=e.target.closest("[data-inbox-group],[data-brief-decisions],[data-inbox-item],[data-inbox-back],[data-next-item],[data-gap-reply]");
+    if(ib){
+      const group=ib.dataset.inboxGroup;
+      if(ib.hasAttribute("data-gap-reply")){
+        const note=root.querySelector("[data-po-chat] textarea");
+        if(note?.form.dataset.request||note?.value.trim()){
+          if(!confirm("Replace the current draft with a reply to this question?"))return;
+          delete note.form.dataset.request;delete note.form.dataset.revision;
+          root.querySelector("[data-discussion]").hidden=true;
+        }
+        if(note){
+          note.value=ib.closest(".ib-detail").querySelector("h3").textContent+" — ";
+          note.dispatchEvent(new Event("input",{bubbles:true}));
+        }
+        navigateInbox("chat");note?.focus();
+      }else if(ib.hasAttribute("data-inbox-back"))navigateInbox(inboxPage==="detail"?"list":"home");
+      else if(ib.dataset.nextItem)navigateInbox("detail","needs",ib.dataset.nextItem);
+      else if(ib.dataset.inboxItem)navigateInbox("detail",inboxGroup,ib.dataset.inboxItem);
+      else if(group==="chat")navigateInbox("chat");
+      else navigateInbox("list",group||"needs",null);
       return;
     }
     const option=e.target.closest("[data-person]");
@@ -1729,8 +1910,9 @@ function sprintWorkspace(team,requested){
         if(!form)return;
         const note=form.elements.note;
         if(note.value.trim()&&!confirm("Replace your current draft with a question about this request?"))return;
+        navigateInbox("chat");
         const banner=form.closest(".po-chat").querySelector("[data-discussion]");
-        banner.hidden=false;banner.querySelector("span").textContent="Discussing · "+card.querySelector("summary").innerText.slice(0,80);
+        banner.hidden=false;banner.querySelector("span").textContent="Discussing · "+card.closest(".ib-detail").querySelector("h3").textContent.slice(0,80);
         form.dataset.request=request;form.dataset.revision=revision;
         const current=data.boards.find(b=>b.id===requested)?.decision_cards?.find(c=>c.id===request);
         note.value=current?teamText(founderContext(current).question):"What do you recommend for this request?";
@@ -1766,7 +1948,9 @@ function sprintWorkspace(team,requested){
       if(decision==="assess"){
         refresh({team:team.id,board:requested,action:"po_decision",decision,request,revision});return;
       }
-      const scope=card.querySelector("summary").innerText;
+      const panel=card.closest(".ib-detail");
+      const scope=[panel.querySelector("h3").textContent,panel.querySelector("small").textContent,
+        panel.querySelector("time")?.textContent].filter(Boolean).join(" · ");
       if(!confirm((decision==="approve"?"Approve once? ":"Decline this request? ")+scope+" No push, merge, rehearsal or deployment."))return;
       refresh({team:team.id,board:requested,action:"po_decision",decision,request,revision});return;
     }
@@ -1793,10 +1977,6 @@ function sprintWorkspace(team,requested){
           }
         }
         return;
-      }
-      const decisions=suggest.closest(".po-chat").querySelector(".po-decisions");
-      if(decisions&&suggest.textContent==="My decisions"){
-        decisions.scrollIntoView({block:"center"});decisions.querySelector("summary").focus({preventScroll:true});return;
       }
       const note=suggest.closest(".po-chat").querySelector("[data-po-chat] textarea");
       if(!note.value.trim())note.value=suggest.dataset.askPo;

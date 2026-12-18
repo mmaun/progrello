@@ -21,3 +21,4 @@ const stages=["Done","Deployed to DEV","Deployed to PRD","In progress"].map(stat
 assert.equal(ctx.sprintScopeStats(stages).done,3);
 assert.equal(ctx.sprintScopeStats(stages).percent,75);
 assert.equal(ctx.sprintScopeStats(stages).counts.get("Deployed to PRD"),1);
+assert.equal(ctx.sprintScopeStats(Array.from({length:7},(_,i)=>({status:i<3?"Done":"In review"}))).percent,43);

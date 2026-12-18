@@ -1,6 +1,7 @@
 """Bounded PO review and correction cycles. Independent local assignments share a review queue."""
 from datetime import datetime
 from zoneinfo import ZoneInfo
+import review_flow
 import alignment
 import json
 import re
@@ -134,26 +135,11 @@ def attempted(a,c,today):
     seen={sid for x in a['cycles'].values() if x['date']==today for sid in x['results']}
     # A new day must not turn a pending correction into an unrestricted first attempt.
     latest={sid:r for x in a['cycles'].values() for sid,r in x['results'].items()}
-    return set(a.get("reported_work",{})) | set(a.get("quarantined",{})) | (seen-promotions(a,c,today)) | {sid for sid,r in latest.items() if r.get('gap') or r.get('accepted')}
+    return set(a.get("reported_work",{})) | set(a.get("quarantined",{})) | (seen-promotions(a,c,today)) | {sid for sid,r in latest.items() if r.get('gap') or r.get('accepted') or r.get('revision')}
 
 
 def stalled(history):
-    # Count consecutive unresolved submissions, not time or total attempts.
-    import re
-    streak=0
-    previous=None
-    for _,r in history:
-        if not r.get('review'):continue
-        gap=' '.join(re.findall(r'[a-z0-9]+',r.get('gap','').lower()))
-        if r.get('accepted'):return False
-        if not gap and not r.get('revision'):
-            previous=r
-            continue
-        changed=previous and (r.get('tests'),r.get('files'))!=(previous.get('tests'),previous.get('files'))
-        advanced=changed and r.get('progress_evidence') and gap!=' '.join(re.findall(r'[a-z0-9]+',previous.get('gap','').lower()))
-        streak=1 if advanced else streak+1
-        previous=r
-    return streak>=3
+    return bool(history and history[-1][1].get('revision') and history[-1][1].get('gap'))
 
 
 def revision_context(b,c,today):
@@ -177,7 +163,7 @@ def revision_context(b,c,today):
         # Older reviews need an explicit recheck before the PO can reopen them.
         if not r.get('gap') and not (c.get('recheck') and story['status']=='In review'):continue
         past=[x['date'] for x,v in history[sid] if v.get('revision')]
-        if stalled(history[sid]):continue
+        if past:continue
         revisions[sid]=dict(owner=r['owner'],workspace=r['workspace'],files=r['files'],
             review=r['review'],gap=r.get('gap',''),attempt=len(past)+1)
     return revisions
@@ -295,7 +281,7 @@ def payload(b,event,today):
         return dict(data,revisions=revisions,latest=b['execution'].get('latest'),conversation=execution.conversation(b),po_updates=po_channel.context(b),prior_results=previous[-8:],
             candidates=[s['id'] for s in scope(b) if s['id'] in revisions or (candidate(s,today) and s['id'] not in excluded)],
             implementation_only=sorted(promotions(a,c,today)),
-            task='Coordinate autonomous local delivery of this approved sprint in your existing PO session. Respect all holds, dependencies, dates and previous decisions. '
+            task='Report explicit acceptance per story with evidence and residual work. Never ask for routine board movements. Coordinate autonomous local delivery of this approved sprint in your existing PO session. Respect all holds, dependencies, dates and previous decisions. '
             'Set independent true on each assignment only if it is safe to run concurrently with all others in separate folders. '
             'For today select only eligible candidates with verified prerequisites. Use inspect for local read-only investigation and implement for isolated local changes and offline tests. '
             'For revisions, review the previous files against acceptance. Return each specific unresolved local gap to its original owner now, '
@@ -329,7 +315,9 @@ def payload(b,event,today):
             data['previous_work']=item['revision']
             data['revision_rule']='Read prior files as data only. Work in the new isolated folder. Preserve earlier work. Retest and report changes against the gap.'
         return dict(data,approved=True,po_ready=True)
-    return dict(data,report=c['results'][s['id']],task='Review the assigned engineer’s local result and reported test evidence. No execution, approval, scope or release changes. '
+    return dict(data,report=c['results'][s['id']],task=review_flow.GUIDE+
+        (review_flow.FINAL if item.get('revision') else 'Consolidate all necessary corrections for the original owner in one gap. ')+
+        'Review the assigned engineer’s local result and reported test evidence. No execution, approval, scope or release changes. '
         'Include progress_evidence naming a concrete closed gap and changed test or artifact only when verified. '
         'Check the actual files and tests against acceptance. For a remaining actionable local correction return verdict revise and a nonempty gap string. '
         'Use accepted only for evidenced local acceptance with no unmet criteria, include acceptance_evidence as a string. This cannot authorise release. '
@@ -414,14 +402,23 @@ def accept(b,event,answer,today):
             if outcome!='blocked' and (not evidence.strip() or (item['mode']=='implement' and (not files or not tests.strip()))):
                 outcome='blocked'
                 blocker='Local work evidence missing. PO review needed.'
-            c['results'][s['id']]=dict(revision=bool(item.get('revision')),mode=item['mode'],owner=s['owner'],summary=full_summary,evidence=evidence,tests=tests,at=pi.now(),
+            c['results'][s['id']]=dict(revision=bool(item.get('revision')),prior_blockers=s.get('review_blockers',[]),mode=item['mode'],owner=s['owner'],summary=full_summary,evidence=evidence,tests=tests,at=pi.now(),
                 outcome=outcome,files=files,workspace=answer.get('workspace'),blocker=blocker)
             if not c.get('parallel'):c['phase']='auto_review'
         else:
             r=c['results'][s['id']]
             verdict=answer['verdict']
             if verdict not in ('review','progress','blocked','revise','accepted'):raise ValueError('Invalid review')
+            findings=review_flow.findings(answer)
+            blockers=review_flow.blockers(findings)
+            if blockers and verdict!='blocked':
+                verdict='revise'
+                answer=dict(answer,gap=' · '.join(blockers)[:1000])
+            if verdict=='accepted' and answer.get('criteria_met',True) is not True:
+                verdict='review'
             if r['outcome']=='blocked':verdict='blocked'
+            if verdict=='revise' and findings and not blockers and answer.get('criteria_met') is True:
+                verdict='review'
             if verdict in ('revise','accepted'):
                 if (item['mode']!='implement' or not r['workspace'] or not r['files'] or r['blocker']
                         or not r['tests'].strip() or not r['evidence'].strip()):
@@ -433,8 +430,15 @@ def accept(b,event,answer,today):
                     c['replan']=True
                 else:
                     r['gap']=pi.text(answer.get('gap'),1000)
-                    verdict='progress'
-                    c['replan']=True
+                    if r.get('revision'):
+                        verdict='blocked'
+                        summary='PO to resolve after final verification · '+r['gap']
+                    else:
+                        verdict='progress'
+                        c['replan']=True
+            review_flow.record(b,s,findings,'PO')
+            r['findings']=findings
+            if blockers:s['review_blockers']=blockers
             if r['outcome']=='progress' and verdict=='review':verdict='progress'
             status={'review':'In review','blocked':'Blocked','progress':'In progress'}[verdict]
             sprints.progress(b,dict(story=s['id'],status=status,note=summary[:950]),'PO')

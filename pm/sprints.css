@@ -597,3 +597,88 @@ body.in-ask{display:grid;grid-template-columns:216px minmax(0,1fr);grid-template
 .v3-case{padding:10px 0;margin:8px 0;border-block:1px solid var(--line);font-size:13px}
 #v3-controls input[type=checkbox]{width:auto;accent-color:var(--teal)}
 #v3-controls label{font-size:14px;color:var(--text)}
+
+/* Sprint inbox. Switch on the available panel width, including when the app menu is open. */
+.sp .ib{container:inbox / inline-size;margin-bottom:18px;scroll-margin-top:12px}
+.ib-heading,.ib-tag,.ib-nav button,.ib .ib-ask{display:flex;align-items:center;gap:9px}
+.ib-heading{margin:21px 0 13px}
+.sp .ib-heading h2{margin:0;font-size:21px}
+.ib-heading .ib-ask,.ib-tag time,.ib-nav b{margin-left:auto}
+.ib-count{font-size:12px;font-weight:600;color:var(--amber);border-radius:16px;padding:4px 9px;background:color-mix(in srgb,var(--amber) 12%,transparent)}
+.ib svg{width:18px;height:18px;flex:none}
+.ib-layout{display:grid;grid-template-columns:minmax(171px,20%) 29% minmax(0,1fr);border-radius:15px;border:1px solid var(--line);background:var(--bg2);overflow:hidden}
+.ib-layout>*{min-width:0}
+.ib-layout button{cursor:pointer}
+.ib-nav{background:color-mix(in srgb,var(--bg) 65%,var(--bg2));padding:16px 10px}
+.ib-nav>button,.ib-queue button,.ib-back,.ib-next button:not(.ib-ask){font:inherit;text-align:left;color:var(--text);background:transparent;border:1px solid transparent;padding:10px;width:100%;border-radius:10px;min-height:44px}
+.ib-nav>button{color:var(--mut);font-size:13px;font-weight:550;gap:7px;margin-bottom:4px}
+.ib-nav [data-inbox-group=follow],.ib-nav>button[data-inbox-group=chat]{margin-top:16px}
+.ib-nav>button:hover,.ib-queue button:hover{background:var(--panel)}
+.ib-nav>button[aria-pressed=true],.ib-queue button[aria-pressed=true]{background:var(--tint);color:var(--teal)}
+.ib-nav .ib-next,.ib-nav>button small,.ib-back{display:none}
+.ib-queue,.ib-reader,.ib-chat{border-left:1px solid var(--line)}
+.ib-queue{padding:15px 10px;max-height:clamp(450px,65vh,680px);overflow:auto}
+.ib-queue h3{font-size:16px;margin:4px 10px 14px}
+.ib-queue button{display:block;margin:0 0 6px;padding:13px}
+.ib-queue button[aria-pressed=true]{border-color:var(--tealdim)}
+.ib-queue strong,.ib-next strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:var(--text);font-size:14px;line-height:1.4;margin:8px 0 4px}
+.sp .ib :is(.ib-layout button,.ib-detail) small{color:var(--mut);font-size:12px;letter-spacing:0;text-transform:none;font-weight:450}
+.ib-tag{font-size:12px;font-weight:600;gap:5px;margin-bottom:8px;color:var(--teal)}
+.ib-tag svg{width:16px;height:16px}
+.ib-tag time{color:var(--mut);font-weight:450;font-size:11px}
+.ib-decision{color:var(--amber)}
+.ib-follow{color:var(--violet)}
+.ib-info{color:var(--teal)}
+.ib-history{color:var(--mut)}
+.ib-reader,.ib-chat{background:color-mix(in srgb,var(--bg2) 65%,var(--panel))}
+.sp .ib .ib-detail{padding:22px;margin:0;max-height:clamp(450px,65vh,680px);overflow:auto;border:0;background:none;border-radius:0;scrollbar-width:thin}
+.ib-detail h3{font-size:20px;line-height:1.28;letter-spacing:-.3px;margin:16px 0 12px}
+.sp .ib-detail p{line-height:1.55}
+.sp .ib-detail .decision-next{border-radius:10px;background:var(--tint);padding:13px;margin:16px 0}
+.sp .ib-detail .row{margin:14px 0;padding-top:14px;border-top:1px solid var(--line)}
+.ib-empty{display:grid;place-items:center;align-content:center;padding:25px;min-height:340px;gap:12px;color:var(--mut)}
+.ib-empty h3{margin:0;font-size:17px;color:var(--text)}
+.ib-empty>svg{width:32px;height:32px;color:var(--teal)}
+.ib-chat{grid-column:2/-1;padding:20px}
+.sp .ib-chat .talk-log{height:clamp(265px,42dvh,495px)}
+.sp .ib .ib-ask{justify-content:center;min-height:40px}
+.ib [hidden]{display:none!important}
+@container inbox (max-width:799px){
+ .ib-layout{display:block;border-radius:14px}
+ .ib-heading{justify-content:space-between}
+ .ib-heading .ib-ask,.ib-nav>button:is([data-inbox-group=needs],[data-inbox-group=chat]),
+ .ib:not([data-page=home]) .ib-nav,.ib:not([data-page=detail]) .ib-reader,
+ .ib:not([data-page=list]) .ib-queue{display:none}
+ .ib-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px}
+ .ib-nav>button,.ib-next button[data-next-item]{display:grid;grid-template-columns:1fr auto;padding:13px;margin:0!important;background:var(--bg2);border:1px solid var(--line);color:var(--text);gap:12px;border-radius:14px;font-size:15px}
+ .ib-nav>button svg,.ib-next svg{width:32px;height:32px;padding:6px;border-radius:10px;background:color-mix(in srgb,currentColor 12%,transparent);color:var(--teal)}
+ .ib-nav>button[data-inbox-group=decision] svg{color:var(--amber)}
+ .ib-nav>button[data-inbox-group=follow] svg{color:var(--violet)}
+ .ib-nav>button b{grid-column:2;grid-row:1;font-size:19px}
+ .ib-nav>button span{grid-column:1/-1}
+ .sp .ib-nav>button small{display:block;margin-top:3px}
+ .ib-nav>button[data-inbox-group=history],.ib-nav .ib-next{grid-column:1/-1;display:block}
+ .ib-nav>button[data-inbox-group=history],.ib-next button[data-next-item]{display:flex}
+ .ib-nav>button[data-inbox-group=history] b{font-size:14px}
+ .ib-next button[data-inbox-group=needs]{justify-content:space-between;color:var(--mut);font-size:13px}
+ .ib-next button[data-inbox-group=needs] span,.ib .ib-back{color:var(--teal)}
+ .ib-next .ib-ask{width:100%;margin-top:14px;min-height:48px}
+ .ib:not([data-page=home]) .ib-back{display:block;padding-left:16px;border-bottom:1px solid var(--line);border-radius:0}
+ .ib-queue,.ib-reader,.ib-chat{border:0;max-height:none}
+ .sp .ib .ib-detail{padding:16px;max-height:none}
+ .ib-chat{padding:13px}
+ .sp .ib .pi-button,.sp .ib .suggest-grid button,.sp .ib-detail summary{min-height:44px}
+ .sp .ib-chat .talk-log{height:clamp(200px,45dvh,440px)}
+ .sp .ib .ib-chat form textarea[name=note]{font-size:16px}
+ .sp .ib-detail .row button{flex:1 1 auto}
+ .sp .ib-detail .row button:not(.pi-secondary){flex-basis:100%}
+}
+.ib-count,.sp .ib-jump{border:0;cursor:pointer;min-height:32px}
+.sp .ib-jump{background:none;color:var(--teal);padding:0;font-weight:600}
+.ib-nav>button[aria-pressed=true]{color:var(--teal)}
+@container inbox (max-width:799px){
+ .ib-nav>button[aria-pressed=true]{background:var(--bg2);color:var(--text)}
+ .ib-heading .ib-count{min-height:38px}
+}
+.ib-count.ib-clear{background:var(--tint);color:var(--teal)}
+.ib .ib-nav>button[aria-pressed=true] b{color:var(--teal)}

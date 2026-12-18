@@ -12,7 +12,7 @@ The sprint conversation and founder briefing distinguish requests, receipts and 
 
 ### Enable coordination
 
-In **Settings → AI Programme Manager**, enable the manager and clarification. Under **Sprint coordination** choose a sprint and save. Each active sprint needs approved execution, delegation for check-ins and routing, and a verified PO. New sprints start with V3 coordination off. The optional evidence review permission is separate. Switching coordination off cancels pending V3 requests and leaves existing sprint automation unchanged.
+In **Settings → AI Programme Manager**, enable the manager and clarification. Under **Coordination**, save programme defaults for current and future sprints. Choose a team or active sprint in the same menu to turn off individual features or reduce daily board checks. **Use inherited** removes that override. Each active sprint needs approved execution, delegation for check-ins and routing, and a verified PO. Before defaults are saved, new sprints start with coordination off. Previously disabled sprints retain their restrictions. A change in PO or approved scope requires verification before coordination can resume. The optional evidence review permission is separate. Switching coordination off cancels pending V3 requests and leaves existing sprint automation unchanged.
 
 - The manager investigates up to two risks per sprint per day, asks the PO for alternatives, checks with the owner and returns evidence to the PO. It can follow up after 90 minutes if still blocked. Board evidence determines closure.
 - The PO can nominate an available teammate for an independent review of supplied evidence. The teammate must confirm capacity first. Hiring, new sessions and changes to story ownership require human action.
@@ -141,3 +141,48 @@ Team labels are resolved for display without changing the connection keys. Older
 If a connection drops, keep the tab open while the planner reconnects. If delivery remains unconfirmed, retry the unchanged question with the same team selection in that tab. The planner uses the same request identifier to avoid a duplicate.
 
 The local planner, Programme Manager, read-only clarification, paired POs and sprint check and route permissions must be enabled. The comparison uses the configured Claude subscription and the manager's daily limit. The conversation is stored in local sprint data. Stop waiting cancels further processing but cannot recall delivered questions. Retry assessment reuses collected evidence. This channel cannot start work, grant approvals or edit the board.
+
+### V3.2.1 board reconciliation
+
+For an active approved sprint, enable Programme Manager, read-only clarification, sprint execution and V3 coordination with a paired Product Owner. Existing delegation, daily limits and pause controls apply. Reconciliation uses the verified PO session and can consume the connected account’s allowance. It never grants permission to spend, publish, merge, deploy or change access.
+
+Progrello checks existing and incoming evidence in batches of up to four stories. The PO must identify the accepted scope, confirm the criteria and cite prior acceptance and a separate supporting record. The planner checks story links, evidence and freshness. A hold keeps the story open. Superseded replies cannot close stories. A confirmed clearance with work underway can move a blocked story to In progress. Closing a story withdraws outstanding date requests without changing the agreed dates.
+
+Open **Sprint scope** and expand a story for acceptance history and linked follow-ups. **Backlog → Backlog follow-ups** lists residual work outside the sprint commitment. Update an item with evidence to track it through review and resolution. These records are not automatically scheduled for implementation.
+
+Checks run on the existing planner cycle. In **Settings → AI Programme Manager**, set **Daily board checks per sprint** for all teams. The default is eight per London day. Choose 0–100. Zero pauses new board checks. Saving keeps today’s usage and existing requests. Checks include backlog recording and verification and count towards the overall AI call budget, which resets at midnight UTC. Each story can appear in up to five status batches per day. Each backlog recording and verification step has at most two attempts a day. A busy or offline PO, missing evidence or exhausted budget may delay updates. Recorded test results are evidence from the team. The planner does not run those tests itself.
+
+New evidence triggers a check on the next planner cycle with available allowance. A verified PO can report work underway, a submission for review or a blocker with a dated source. Planned dates alone never move cards. A hold records missing evidence for reassessment when records change or on a later day. Ask for the relevant owners and reviewers by story title or use explicit mentions to choose recipients.
+
+When a story in review requires recorded backlog decisions, include that requirement in its criteria and note. The PO can append existing clarifications and deferrals to the linked team feature. Progrello requests a separate readback against the saved receipt before closing. Open the receipt from Sprint scope. An unmatched or busy backlog, a changed version, missing evidence or a rejected readback can delay completion. The record preserves the original scope.
+
+To identify the full source directory for a team, run `python3 -I pm/board_events.py TEAM_ID /absolute/project/directory` under the planner account. Use the team ID from its Teams URL. This records a local path in private settings and grants no file or command access. Without a configured directory, the planner flags the source as unknown.
+
+### V3.2.2 continuous resolution
+
+For opted-in sprints the planner connects verified check-ins, PO assessments, missing evidence, board transitions and existing downstream readiness checks. Open **Sprint → Automatic follow-up** for active checks, or expand a story for its last 32 changes. A check-in spanning several stories must identify each once by exact ID. Progrello retains the original reply and attaches excerpts to the matching stories. A narrative pass alone cannot close a story.
+
+If a PO assessment identifies missing owner or reviewer evidence, the planner requests existing results from a uniquely identified, paired member. It cannot request test execution or access. Requests can retry after 15 and 30 minutes, with up to three attempts per day within the shared limits. The connector handles transport retries separately. A changed pairing, stale revision or paused authority prevents dispatch. Pending checks persist in the sprint record. New evidence and the next allowance window are considered on planner cycles, with no guarantee of a response time.
+
+When the PO has explicitly accepted the original scope and attested all criteria, with just the independent test receipt outstanding, the planner can match a structured receipt for that story, request and revision without calling Claude again. It checks for conflicting evidence, changed scope or limitations. More complex cases require a new PO assessment. Developer updates alone, forecasts, acknowledgements and test counts never grant approval. A later contradiction flags a completed story for review without silently reopening it. Existing work and release controls still apply.
+
+### Sprint evidence and check-ins (3.2.3)
+
+Blocked-story enquiries use the current sprint's blocked cards. Check-ins carry bounded story context and never confer permission to execute work. An exhausted connection can receive one fresh verification attempt for a new outstanding request. Check Agent Connections if the paired session remains unavailable. An unanswered request is never a receipt.
+
+A missing owner report or independent review can trigger a targeted evidence request within the team's policy and allowance. Combined replies must identify each story explicitly. A scoped pass requires corroborating PO acceptance, matching evidence and separate follow-ups for limitations. An unmet criterion, changed scope or conflicting result keeps the review open. Offline acceptance provides no authority for live operations.
+
+The planner evaluates changes per story, preserves earlier notes behind verified publication updates and suppresses repeat assessments of unchanged evidence. Spending, pushes, merges, deployments and stop instructions keep their existing controls.
+
+### Delivery recovery and sprint follow-ups (3.2.4)
+
+Ask Progrello shows an interim board summary during a partial multi-team enquiry. Each team's last story update and reply status are separate. A team without a fresh reply remains unconfirmed. The combined assessment requires all verified responses and uses the existing AI budget. Cancelling stops the enquiry.
+
+The local Claude connector (protocol revision 9) serialises relay startup and rechecks the pinned session. A terminal-only challenge supports read-only coordination. It does not grant file permissions or establish mailbox access. Existing installations running a separate worker must update it under its own desktop account. A fresh verified exchange can bring forward an existing portfolio retry without increasing the retry budget.
+
+In an active coordinated sprint, explicitly ask the PO to “consolidate duplicate follow-ups and create missing backlog items using existing evidence”. Progrello validates structured edits against the current team, original story links and roster before saving. Only unscheduled follow-ups under Done stories are eligible. New items require a supporting quotation and acceptance criteria. Consolidation keeps the original records and connects both stories to one active item. A stale request, missing evidence or changed policy prevents the write. Earlier conversations are never replayed as edit instructions.
+
+
+### Sprint reviews
+
+The PO and assigned independent reviewers report findings together by priority. P0 and P1 block sign-off. P2 and P3 become unscheduled backlog follow-ups. Missing evidence and unmet criteria still prevent acceptance. Progrello allows one automatic local correction by the original owner under the existing team policy. The reviewer verifies the correction. Any remaining high-priority findings go to the PO for resolution. A new day or another planning check does not grant a second correction. Existing founder approval requirements still apply.

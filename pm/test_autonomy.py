@@ -182,7 +182,7 @@ class Autonomous(unittest.TestCase):
         self.answer(verdict='review')
         state=self.b['execution']['autonomy']
         state.update(refresh=True,manual_review=True)
-        for i in (1,2,3):
+        for i in (1,):
             self.assertTrue(a.sync(self.b,self.d))
             self.assertEqual(a.payload(self.b,self.current(),self.d)['revisions']['A']['attempt'],i)
             self.answer(assignments=[dict(self.item,gap='Still missing')])
@@ -220,13 +220,18 @@ class Autonomous(unittest.TestCase):
         self.answer(verdict='review')
         self.assertFalse(list(a.jobs(self.b,self.d)))
 
-    def test_improving_past_three_rounds(self):
+    def test_final_verification_routes_p1_to_po(self):
         self.plan()
-        for i in range(5):
-            self.answer(story='A',outcome='review',work_files=['a'],tests=str(i)+' passed',workspace='example',evidence='Test logs')
-            self.answer(verdict='revise',gap='Case '+str(i),progress_evidence='Verified test '+str(i))
-            self.assertTrue(a.sync(self.b,self.d))
-            self.answer(assignments=[dict(self.item,gap='Case '+str(i))])
+        self.submit_local()
+        self.answer(verdict='review',findings=[dict(priority='P1',title='Required check'),dict(priority='P2',title='Polish')])
+        self.assertTrue(a.sync(self.b,self.d))
+        self.answer(assignments=[dict(self.item,gap='Required check')])
+        self.submit_local()
+        self.answer(verdict='accepted',findings=[dict(priority='P1',title='Required check'),dict(priority='P2',title='Polish')])
+        story=self.b['stories'][0]
+        self.assertEqual(story['status'],'Blocked')
+        self.assertEqual(len(story['backlog_followups']),1)
+        self.assertFalse(a.sync(self.b,self.d))
 
     def test_packet_bound_and_rejection(self):
         import json

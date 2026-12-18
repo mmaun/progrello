@@ -40,3 +40,10 @@ assert.equal(formCtx.last.parent,"saved");
 formCtx.selected=()=>["left"];
 formCtx.form.onsubmit({preventDefault(){}});
 assert.equal(formCtx.last.parent,"");
+
+const interim=ctx.row({id:"partial",question:"Assess",participants:[p,{board:"b",name:"West",status:"Relay process failed"}],
+  interim:[{name:"West",done:3,total:7,blocked:["<script>"],review:2,updated:"2026-12-17",offline:true}]},false,false);
+assert.match(interim,/3\/7 done/);
+assert.match(interim,/PO unconfirmed/);
+assert.match(interim,/Relay process failed/);
+assert.doesNotMatch(interim,/<script>|Private raw transcript/);

@@ -128,7 +128,13 @@ class Access:
             cookie = SimpleCookie(h.headers.get("Cookie", "")).get(COOKIE)
         except CookieError:
             cookie = None
-        if cookie and self.state["devices"].get(digest(cookie.value), 0) > time.time():
+        paired = bool(cookie and self.state["devices"].get(digest(cookie.value), 0) > time.time())
+        # A Strict cookie may be withheld on an external navigation. Check again
+        # from our own origin without issuing a token or consuming a pairing code.
+        if url.path == "/pair/status" and not write:
+            h.reply(200, {"paired": paired})
+            return False
+        if paired:
             return True
         if url.path in ("/", "/index.html") and not write:
             h.deliver(200, PAIR_PAGE.encode(), "text/html; charset=utf-8")
@@ -143,15 +149,66 @@ PAIR_PAGE = """<!doctype html><html lang="en"><meta charset="utf-8">
 main{max-width:24rem;margin:12vh auto}b{color:#2dd4bf}input,button{box-sizing:border-box;width:100%;
 padding:15px;border:0;border-radius:16px;margin:6px 0;font:inherit}input{letter-spacing:.3em;text-align:center}
 button{background:#2dd4bf;color:#0b1423;font-weight:bold}</style>
-<main><b>Progrello</b><h1>Pair this browser</h1><p>On your computer, open Settings → Remote Access and select Pair a device.</p>
+<main><b>Progrello</b>
+<p id="checking" role="status">Checking this browser…</p>
+<button hidden id="retry">Retry connection</button>
+<section hidden id="pairing"><h1>Pair this browser</h1><p>Use the same browser and profile you paired. If this is a new browser, open Settings → Remote Access and select Pair a device on your computer.</p>
 <form><input aria-label="Eight-digit pairing code" required inputmode="numeric" autocomplete="one-time-code"
 pattern="[0-9]{8}" maxlength="8" placeholder="00000000"><button>Connect</button></form>
-<p role="status">Use a personal device. This browser gets founder access for 30 days.</p></main>
-<script>document.querySelector("form").onsubmit=async e=>{
-e.preventDefault();
-try{const r=await fetch("/pair",{method:"POST",headers:{"Content-Type":"application/json"},
-body:JSON.stringify({code:document.querySelector("input").value})});
-if(r.ok){location.replace("/");return}
-document.querySelector("[role=status]").textContent="Check your code or generate a new one on your computer."
-}catch{document.querySelector("[role=status]").textContent="Check your Tailscale connection and try again."}
-}</script></html>"""
+<p role="status">Use a personal device. This browser gets founder access for 30 days.</p></section></main>
+<script>
+const form=document.querySelector("form"), pairing=document.getElementById("pairing"),
+      checking=document.getElementById("checking"), retry=document.getElementById("retry"),
+      message=pairing.querySelector("[role=status]");
+let busy=false;
+async function connect(code){
+  if(busy)return;
+  busy=true;
+  retry.hidden=true;
+  form.querySelector("button").disabled=true;
+  const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),10000);
+  const options={credentials:"same-origin",cache:"no-store",signal:controller.signal};
+  try{
+    if(code){
+      const result=await fetch("/pair",{...options,method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code})});
+      if(result.status===403){
+        message.textContent="Check your code or generate a new one on your computer.";
+        return;
+      }
+      if(!result.ok)throw Error();
+      form.reset();
+    }
+    const r=await fetch("/pair/status",options);
+    if(!r.ok)throw Error();
+    const data=await r.json();
+    if(data.paired===true){
+      // A different path forces a full same-site navigation even with a hash route.
+      // Bound redirects if a browser accepts cookies only on fetch requests.
+      const now=Date.now(), key="pgResumeAttempts";
+      const recent=(sessionStorage.getItem(key)||"").split(",").map(Number)
+        .filter(t=>t>now-5000 && t<=now);
+      if(!code && recent.length>=3)throw Error();
+      sessionStorage.setItem(key,[...recent,now].join(","));
+      location.replace((location.pathname==="/" ? "/index.html" : "/")+location.hash);
+      return;
+    }
+    if(data.paired!==false)throw Error();
+    checking.hidden=true;
+    pairing.hidden=false;
+    if(code)message.textContent="This browser could not save your pairing. Check your cookie settings.";
+  }catch{
+    checking.hidden=false;
+    checking.textContent="Couldn’t check this browser. Reconnect Tailscale and retry.";
+    retry.hidden=false;
+  }finally{
+    clearTimeout(timer);
+    form.querySelector("button").disabled=false;
+    busy=false;
+  }
+}
+retry.onclick=()=>{sessionStorage.removeItem("pgResumeAttempts");connect()};
+form.onsubmit=e=>{e.preventDefault();connect(form.querySelector("input").value)};
+window.addEventListener("online",()=>{if(!retry.hidden)connect()});
+window.addEventListener("pageshow",e=>{if(e.persisted)connect()});
+connect();
+</script></html>"""

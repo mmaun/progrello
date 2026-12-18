@@ -82,6 +82,14 @@ def api(dispatch,portfolio,runs,state,body):
     if action=='discover' or (not action and agent.get('po_terminal') and time.monotonic()>=available.get('directory_due',0)):
         if agent and key not in probes:
             probes[key]=dispatch.pool.submit(discover,key,dict(members),agent,run.get('people',[]))
+    elif action=='test_session':
+        name=body.get('name')
+        ref=body.get('reference')
+        known=available.get('found',{}).get(name,{})
+        sprints.require(known.get('verified') and ref and known.get('reference')==ref,
+                        'Session changed. Refresh Agent Connections.')
+        sprints.require((key,name) not in dispatch.link_tests,'A check is already in progress.')
+        check_links(dispatch,key,force=True,only=(name,ref))
     elif action=='connect':
         name=body.get('name')
         candidate=candidates.get(name)
@@ -179,7 +187,8 @@ def challenge(target,team,member,reference,instance):
                     verified=channel=='mailbox',terminal_proof=channel=='terminal',at=pi.now(),reference=reference,instance=instance)
     except (OSError,KeyError,AttributeError,TypeError,ValueError) as exc:
         state=str(exc) if str(exc) in ('Terminal busy','Mailbox read unavailable','Reply received but invalid',
-             'Claude sign-in required','No confirmed live dispatch','Awaiting terminal reply') else 'No verified reply'
+             'Claude sign-in required','No confirmed live dispatch','Awaiting terminal reply','Relay process failed',
+             *transport.RELAY_ERRORS.values()) else 'No verified reply'
         return dict(state=state,verified=False,at=pi.now(),reference=reference,instance=instance)
 
 
@@ -192,7 +201,7 @@ def verification_pool(dispatch,team):
     return dispatch.team_checks[team]
 
 
-def check_links(dispatch,key,force=False,priority=()):
+def check_links(dispatch,key,force=False,priority=(),only=None):
     if not hasattr(dispatch,'link_tests'):return
     agent=dispatch.service['agents'].get(key,{})
     if agent.get('paused'):return
@@ -204,15 +213,20 @@ def check_links(dispatch,key,force=False,priority=()):
         targets.pop(role,None)
         targets={role:po,**targets}
     for name,t in targets.items():
+        if only and only[0]!=name:continue
         if not t.get('socket') or t.get('paused') or t.get('provider','claude')!='claude':continue
         identifier=(key,name)
         previous=dispatch.links.get(identifier,{})
         urgent=name in priority and hasattr(dispatch,'request_checks')
-        # A new outstanding request can renew an expired read-only challenge.
-        renew=(urgent and previous.get('exhausted') and previous.get('terminal_proof')
-               and time.time()-pi.datetime.fromisoformat(previous['at']).timestamp()>=900)
-        if renew:previous={}
+        # One bounded recheck per new request. Never retarget or race a pending exchange.
+        request=priority.get(name) if isinstance(priority,dict) else None
+        renewed=dispatch.__dict__.setdefault('renewed_requests',{})
+        age=time.time()-pi.datetime.fromisoformat(previous['at']).timestamp() if previous.get('at') else 0
+        renew=bool(urgent and request and previous.get('exhausted') and previous.get('reference')
+                   and previous.get('instance') and renewed.get(identifier)!=request
+                   and age>=(900 if previous.get('terminal_proof') else 30))
         pending=dispatch.link_tests.get(identifier)
+        if only:previous=dict(previous,expected_ref=only[1])
         if pending is not None:
             # Move only work that has not begun. Never send a second live challenge.
             if not urgent or getattr(pending,'prioritised',False) or not pending.cancel():continue
@@ -224,7 +238,8 @@ def check_links(dispatch,key,force=False,priority=()):
         else:pool=verification_pool(dispatch,key)
         delay=30 if coordinator and previous.get('state')=='Terminal busy' else 120
         dispatch.link_due[identifier]=time.monotonic()+delay
-        future=pool.submit(check_target,t,key,name,previous,force)
+        if renew:renewed[identifier]=request
+        future=pool.submit(check_target,t,key,name,previous,force or renew)
         if hasattr(future,'cancel'):future.target=t
         if urgent and hasattr(future,'cancel'):future.prioritised=True
         dispatch.link_tests[identifier]=future
@@ -240,14 +255,45 @@ def check_target(target,key,name,previous,force):
         reference=row.get('reference')
         if not row.get('verified') or not reference:
             return dict(state=row.get('status') or 'Pairing required',verified=False)
+        if previous.get('expected_ref') and previous['expected_ref']!=reference:
+            return dict(state='Session changed',verified=False)
+        if row.get('signed_in') is False:
+            return dict(state='Claude sign-in required',verified=False,instance=instance,
+                        reference=reference,at=pi.now(),auth_hold=True)
+        if previous.get('auth_hold') and row.get('signed_in') is not True and previous.get('instance')==instance:
+            return previous
         same=previous.get('instance')==instance and previous.get('reference')==reference
         proof=info.get('exchanges',{}).get(name) or {}
         latest=info.get('terminal_status',{}).get(name)
         now=time.time()
         # The connector can outlive a planner restart. Never race an in-flight relay.
-        if latest in ('Message submitted · awaiting terminal reply','Checking enrolled terminal'):
+        if latest in ('Message submitted · awaiting terminal reply','Checking enrolled terminal','File present · waiting for pinned confirmation'):
             return dict(state='Exchange in progress',verified=False)
-        if not force:
+        if not force and info['relay_version']>=9:
+            # A passive tick cannot spend a second permission or revive an old proof.
+            seen=proof.get('at',0)
+            if (not previous.get('auth_hold') and proof.get('reference')==reference and
+                    latest=='Terminal replied' and (same or not previous or not previous.get('instance'))
+                    and info['relay_version']>=10 and proof.get('attested') is True):
+                if proof.get('channel') in ('mailbox','terminal') and 0<=now-seen<(900 if proof['channel']=='terminal' else 86400):
+                    mailbox=proof['channel']=='mailbox'
+                    return dict(state='Verified exchange' if mailbox else 'Terminal reply only',
+                                verified=mailbox,terminal_proof=not mailbox,
+                                at=pi.datetime.fromtimestamp(seen,pi.timezone.utc).isoformat(),
+                                instance=instance,reference=reference)
+            if same and previous.get('verified') and not previous.get('auth_hold') and latest=='Terminal replied' and previous.get('at') and 0<=now-pi.datetime.fromisoformat(previous['at']).timestamp()<86400:
+                return previous
+            if same and previous.get('auth_hold') and row.get('signed_in') is True:
+                return dict(state='Signed in · check session',verified=False,instance=instance,reference=reference)
+            state='Check session' if not latest or latest=='Terminal replied' else latest
+            return dict(state=state,verified=False,instance=instance,reference=reference,passive=True)
+        if not force and not previous.get("auth_hold"):
+            # A verified terminal nonce is enough for read-only check-ins only.
+            # Don't continually prompt an agent for the same missing file permission.
+            if (same and previous.get('terminal_proof') and previous.get('at') and
+                    latest=='Terminal replied' and proof.get('channel')=='terminal' and
+                    proof.get('reference')==reference and 0<=now-pi.datetime.fromisoformat(previous['at']).timestamp()<900):
+                return previous
             if (not (previous and not same) and proof.get('reference')==reference and latest=='Terminal replied'
                     and proof.get('channel')=='mailbox' and now-86400<proof.get('at',0)<=now):
                 return dict(state='Verified exchange',verified=True,
@@ -281,8 +327,17 @@ def finish_links(dispatch):
         except Exception:result=dict(state='Check failed',verified=False)
         previous=dispatch.links.get(key,{})
         delay=120
-        if result.get('state')=='Exchange in progress':
+        if result.get('passive'):
+            result=dict(result,attempts=0,exhausted=True)
+            delay=45
+        elif result.get('auth_hold'):
+            result=dict(result,attempts=0,exhausted=False)
             delay=30
+        elif result.get('state')=='Exchange in progress':
+            delay=30
+        elif result.get('terminal_proof') and result.get('at'):
+            result=dict(result,attempts=0,exhausted=False)
+            delay=900
         elif not result.get('verified'):
             same=all(previous.get(k)==result.get(k) for k in ('instance','reference'))
             attempts=min(len(RETRY_SECONDS)+1,1+(previous.get('attempts',0) if same else 0))
@@ -301,6 +356,6 @@ def health(dispatch,key,name):
     item=getattr(dispatch,'links',{}).get((key,name),{})
     return dict(state=item.get('state','Testing' if (key,name) in getattr(dispatch,'link_tests',{}) else 'Untested'),
                 verified=item.get('verified',False),at=item.get('at'),
-                attention=bool(item.get('exhausted')),
+                attention=bool(item.get('exhausted') or item.get('auth_hold')),
                 read_only=bool(item.get('terminal_proof') and item.get('at') and
                                0<=time.time()-pi.datetime.fromisoformat(item['at']).timestamp()<900))

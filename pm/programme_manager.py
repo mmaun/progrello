@@ -144,12 +144,15 @@ class Manager:
         with closing(self.connect()) as db, db:
             db.executescript("""
             CREATE TABLE IF NOT EXISTS config(enabled INTEGER, daily_limit INTEGER, clarify INTEGER);
-            INSERT INTO config SELECT 0,20,0 WHERE NOT EXISTS(SELECT 1 FROM config);
+            INSERT INTO config(enabled,daily_limit,clarify) SELECT 0,20,0 WHERE NOT EXISTS(SELECT 1 FROM config);
             CREATE TABLE IF NOT EXISTS memory(team TEXT,board TEXT,key TEXT,at TEXT,body TEXT,PRIMARY KEY(team,board,key));
             CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,team TEXT,board TEXT,at TEXT,state TEXT,tokens INTEGER,error TEXT);
             CREATE TABLE IF NOT EXISTS queue(team TEXT,board TEXT,key TEXT,PRIMARY KEY(team,board,key));
             CREATE TABLE IF NOT EXISTS advice(team TEXT,board TEXT,key TEXT,revision TEXT,at TEXT,body TEXT,PRIMARY KEY(team,board,key));
             """)
+            if 'board_limit' not in {r['name'] for r in db.execute('PRAGMA table_info(config)')}:
+                import board_events
+                db.execute(f'ALTER TABLE config ADD COLUMN board_limit INTEGER NOT NULL DEFAULT {board_events.LIMIT}')
             db.execute("UPDATE runs SET state='interrupted',error='Interrupted. Review before retry.' WHERE state='working'")
         os.chmod(self.path,0o600)
 
@@ -165,6 +168,10 @@ class Manager:
                     if (type(body.get('enabled')) is not bool or type(body.get('clarify')) is not bool or
                         type(body.get('limit')) is not int or not 1<=body['limit']<=100):
                         raise ValueError('Choose a daily limit from 1 to 100.')
+                    if 'board_limit' in body:
+                        if type(body['board_limit']) is not int or not 0<=body['board_limit']<=100:
+                            raise ValueError('Choose a whole number from 0 to 100 for daily board checks.')
+                        db.execute('UPDATE config SET board_limit=?',(body['board_limit'],))
                     db.execute('UPDATE config SET enabled=?,daily_limit=?,clarify=?',(body['enabled'],body['limit'],body['clarify']))
                 elif body.get('action')=='retry':
                     db.execute("UPDATE runs SET state='retry' WHERE state IN ('failed','interrupted')")
@@ -175,7 +182,12 @@ class Manager:
             activity=[dict(team=r['team'],board=r['board'],at=r['at'],**json.loads(r['body'])) for r in
                       db.execute('SELECT * FROM advice ORDER BY at DESC LIMIT 16')]
             usage=db.execute('SELECT count(*),sum(tokens) FROM runs WHERE at>=?',(stamp()[:10],)).fetchone()
-            return dict(**cfg,calls=usage[0],tokens=usage[1],runs=runs,activity=activity,error=self.problem,
+            import programme_v3
+            state=sprints.load(self.data)
+            day=str(datetime.now(programme_v3.LONDON).date())
+            boards=[dict(team=b['team'],name=b.get('name') or b['id'],used=programme_v3.board_usage(state,b,day))
+                    for b in state['boards'] if authority.active(b) and programme_v3.track(state,b).get('enabled')]
+            return dict(**cfg,board_usage=boards,calls=usage[0],tokens=usage[1],runs=runs,activity=activity,error=self.problem,
                         memories=db.execute('SELECT count(*) FROM memory').fetchone()[0])
 
     def present(self,b):
@@ -404,7 +416,7 @@ class Manager:
             budget=cfg['daily_limit']-db.execute('SELECT count(*) FROM runs WHERE at>=?',(stamp()[:10],)).fetchone()[0]
             if cfg['clarify'] and state.get('portfolio_chat'):budget=self.assess(db,state,budget)
             import programme_v3
-            budget=programme_v3.tick(self.data,state,db,budget,bool(cfg['clarify'] and self.dispatcher))
+            budget=programme_v3.tick(self.data,state,db,budget,bool(cfg['clarify'] and self.dispatcher),cfg['board_limit'])
             for b in state['boards']:
                 scope=(b['team'],b['id'])
                 saved={r['key']:r['body'] for r in db.execute('SELECT key,body FROM memory WHERE team=? AND board=?',scope)}
@@ -430,7 +442,7 @@ class Manager:
                 manager_rules=authority.manager_policies(store,b)
                 if any(p and (p.get('paused') or p.get('revoked')) for p in policies):continue
                 routes=triage.routing(b,teams)
-                changed=triage.reconcile(b)
+                changed=False if programme_v3.track(state,b).get("enabled") else triage.reconcile(b)
                 if routes!=x.get('lookup_routes',{}):
                     x['lookup_routes']=routes
                     changed=True
@@ -614,7 +626,29 @@ def portfolio_view(state,store,key,q):
                 'Check connection or permission' if not valid or not portfolio_allowed(b,m,store)
                 else m.get('issues',{}).get('PO') or 'Queued')
         rows.append(dict(**info,board=bid,status=status,reply=reply,answered=m.get('answered')))
-    return dict(id=key,**q,participants=rows)
+    # Present a local, read-only snapshot immediately. Only the complete set
+    # of current replies may enter the final synthesis or become a parent turn.
+    interim=[]
+    if not q.get('answer') and not q.get('cancelled') and len(rows)>1 and any(not p['reply'] for p in rows):
+        for p in rows:
+            b=next((r for r in state['boards'] if r['id']==p['board'] and r['team']==p['team']),None)
+            if not b:continue
+            m=b['execution']['messages'].get(key,{})
+            if (m.get('portfolio_for')!=key or m.get('note')!=q['question']
+                    or not portfolio_allowed(b,m,store)):continue
+            cards=[s for s in b.get('stories',[]) if s.get('status')!='Deferred']
+            if not cards:continue
+            done=sum(s.get('status')=='Done' for s in cards)
+            blocked=[clean(s.get('title'),95) for s in cards if s.get('status')=='Blocked']
+            review=sum(s.get('status')=='In review' for s in cards)
+            dated=max((s.get('updated') or '' for s in cards),default='')
+            interim.append(dict(name=p['name'],board=p['board'],done=done,total=len(cards),
+                                review=review,blocked=blocked,updated=dated,
+                                received=p['answered'] if p.get('reply') else '',
+                                offline=any('offline' in str(s.get('note','')).lower() or
+                                    any('offline' in str(h.get('scope','')).lower() for h in s.get('acceptance_history',[]))
+                                    for s in cards if s.get('status')=='Done')))
+    return dict(id=key,**q,participants=rows,interim=interim)
 
 
 def portfolio_ready(state,store,key,q):

@@ -201,8 +201,11 @@ def dashboard(state,b,text,dispatcher,policies,now,team=None):
             and not (STOP_CONTACT.search(m['text']) or NEGATIVE.search(m['text'])
                      or triage.TEST.search(m['text']) or triage.action_requested(m['text']))):
         rows=[s for s in b['stories'] if s['status'] in ('Blocked','In review','In progress','To do')]
-        ids={s['id'] for s in rows}
-        people=[s.get('owner') for s in rows]+[r['member'] for r in support if r['story'] in ids]
+        import board_events
+        if blocked_query(m['text']):
+            rows=[s for s in rows if s['status']=='Blocked']
+        people=board_events.recipients(m['text'],rows,roster,support,b)
+        if not people:return False
         m['mentions']=list(dict.fromkeys(n for n in people if n in roster and n!=ch.get('role')))
         if not m['mentions']:raise ValueError('No enrolled owners for open sprint work. Choose members with @.')
     # A named urgent review is a request for receipt and availability only.
@@ -328,6 +331,50 @@ QUESTIONS={
     'estimate':'Estimate monthly costs for an additional development environment of the same shape. Include assumptions and exclusions. No changes or spending.'}
 
 
+def blocked_query(text):
+    return bool(re.search(r'(?i)\bblocked (?:sprint(?: [0-9]+)? )?(?:stories|items|work|tickets)\b',text))
+
+
+def context_ids(state,b,text,member,story=None):
+    import coordination,board_events
+    if story:return [story]
+    rows=[s for s in b['stories'] if s['status'] in ('Blocked','In review','In progress','To do')]
+    if blocked_query(text):return [s['id'] for s in rows if s['status']=='Blocked']
+    matched=board_events.relevant_story(text.split('.')[0],rows)
+    if matched:return [matched['id']]
+    support=coordination.roster_context(state,b)[1]
+    linked={r['story'] for r in support if r['member']==member}
+    return [s['id'] for s in rows if member==s.get('owner') or s['id'] in linked]
+
+
+def story_context(b,ids):
+    from programme_manager import clean
+    rows=[]
+    for s in current_stories(b) if ids else ():
+        if s['id'] not in ids or s['status']=='Deferred':continue
+        gap=b['execution'].get('board_gaps',{}).get(s['id'],{})
+        row=dict(id=s['id'],title=clean(s['title'],150),status=s['status'],owner=s.get('owner'),
+                 due=s.get('end'),criteria=clean(s.get('acceptance'),600),
+                 evidence=clean(s.get('note'),550),prior_check=clean(gap.get('reason'),320),
+                 hold=clean(s.get('hold'),120))
+        rows.append(row)
+        if len(str(rows))>5100:
+            rows.pop()
+            break
+    return rows
+
+
+def connection_reason(dispatcher,b,member,seconds):
+    link=dispatcher.links.get((b['team'],member),{})
+    pin=b['execution'].get('routing',{}).get('targets',{}).get(member)
+    if pin and link.get('reference') and link['reference']!=pin:return 'Session mismatch · check pairing'
+    if seconds>=900:return 'Not delivered · verify the paired session in Agent Connections'
+    if link.get('exhausted'):return 'Verification failed · '+str(link.get('state') or 'check Agent Connections')
+    if link.get('state') in ('Awaiting terminal reply','Exchange in progress','Testing'):
+        return 'Verifying connection · request not sent'
+    return link.get('state') or 'Awaiting verified connection'
+
+
 def elapsed(now,at):
     return (now-datetime.fromisoformat(at)).total_seconds()
 
@@ -448,10 +495,13 @@ def advance(state,b,mid,a,dispatcher,policies,now,enabled):
         # Only a nonce returned by the pinned session can open the read-only fallback.
         terminal=(case['kind']=='checkin' and link.get('terminal_proof') and link.get('instance')
                   and link.get('at') and 0<=elapsed(now,link['at'])<900)
-        if not row and duration<900 and member in roster and (link.get('verified') or terminal) and link.get('reference'):
+        pin=x.get('routing',{}).get('targets',{}).get(member)
+        mismatch=pin and link.get('reference') and pin!=link['reference']
+        if not row and not mismatch and duration<900 and member in roster and (link.get('verified') or terminal) and link.get('reference'):
             job=authority.digest([mid,member,case['scope']])
             row=dict(member=member,story=case['story'],date=today,at=pi.now(),review=False,scope=case['scope'],
                      issues={},question=m['text'] if case['kind']=='checkin' else QUESTIONS[case['kind']],availability=True,information_for=mid,
+                     context_ids=context_ids(state,b,m['text'],member,case['story']),
                      sprint_checkin=case['kind']=='checkin',recipient_ref=link['reference'],managed=True,channel=ch['id'],po_ref=ch['reference'])
             if coordination.consult_valid(b,row,today):
                 x.setdefault('consults',{})[job]=row
@@ -460,7 +510,7 @@ def advance(state,b,mid,a,dispatcher,policies,now,enabled):
         waiting.append(member)
     case['delivery']={n:('Replied' if n in replies else
         next(iter(x['consults'][case['jobs'][n]].get('issues',{}).values()),'Queued · no reply') if n in case['jobs'] else
-        'Awaiting verified connection') for n in case['members']}
+        connection_reason(dispatcher,b,n,duration)) for n in case['members']}
     case['replies']=replies
     case['waiting']=waiting
     if not waiting:
@@ -471,7 +521,7 @@ def advance(state,b,mid,a,dispatcher,policies,now,enabled):
         notice(b,mid,case,prompt,'results',dispatcher)
         if case.get('notice')=='notice-'+authority.digest([mid,'results'])[:24]:case['status']='Queued for PO'
     elif duration>=900:
-        case['status']='PO follow-up overdue'
+        case['status']='Connection check required' if any(n not in case['jobs'] for n in waiting) else 'PO follow-up overdue'
         case['attention']=True
     elif duration>=120 and replies and case['kind']=='checkin':
         case['status']='Partial replies'
@@ -646,10 +696,15 @@ def publication_events(b):
         text = msg['text']
         for story in stories:
             title = story.get('title','')
-            if not title or sum(s.get('title') == title for s in stories) != 1:
+            if not title or sum(s.get('title','').casefold() == title.casefold() for s in stories) != 1:
                 continue
             # Require the completed action adjacent to the exact title, not another PR in the report.
-            pattern = (r'(?<!\w)' + re.escape(title) + r'''["”']?(?:[.]\s*[\w-]+(?: [\w-]+){0,3} has| was| has been)?\s+'''
+            base=title.split(' · ',1)[0]
+            names=[title]
+            if (base!=title and len(base.split())>=3 and
+                    sum(s.get('title','').split(' · ',1)[0].casefold()==base.casefold() for s in stories)==1):
+                names.append(base)
+            pattern = (r'(?<!\w)(?:' + '|'.join(map(re.escape,names)) + ')' + r'''["”']?(?:[.]\s*[\w-]+(?: [\w-]+){0,3} has| was| has been)?\s+'''
                        r'(pushed|merged)\b([^.!?\n]{0,180}(?:[.]\s*On GitHub[^.!?\n]{0,120})?)')
             match = re.search(pattern, text, re.I)
             if not match or re.search(r'(?i)\b(?:if|would|could|might|not|never|assume|suppose)\b',text[max(0,match.start()-40):match.start()]):
@@ -687,6 +742,7 @@ def project_notes(b, events):
     notes = {}
     for sid, at, action, rev in events:
         notes.setdefault(sid,[]).append((at, 'PO confirmed '+action+' revision '+rev+'.'))
+    publications={sid:list(values) for sid,values in notes.items()}
     for msg in x.get('messages',{}).values():
         if (not msg.get('answered') or not msg.get('reply') or not channel.get('id')
                 or msg.get('channel')!=channel['id'] or msg.get('reference')!=channel.get('reference')
@@ -698,10 +754,11 @@ def project_notes(b, events):
         if msg.get('risk_day') and len(msg.get('risk_ids',[]))==1:
             notes.setdefault(msg['risk_ids'][0],[]).append((msg['answered'],msg['reply']))
     for story in b.get('stories',[]):
-        if story.get('status') not in ('To do','In progress','In review','Blocked'):
+        if story.get('status') not in ('To do','In progress','In review','Blocked','Done'):
             continue
-        at,note = max(notes.get(story.get('id'),[]) or [('', '')])
-        if at and at > (story.get('updated') or ''):
+        facts=publications if story.get('status')=='Done' else notes
+        at,note = max(facts.get(story.get('id'),[]) or [('', '')])
+        if at and at > (story.get('updated') or '') and at > (story.get('note_at') or ''):
             story.update(previous_note=story.get('note'),note_at=at,note=note)
 
 

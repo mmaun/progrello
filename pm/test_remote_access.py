@@ -68,6 +68,28 @@ class PrivateAccess(unittest.TestCase):
             self.server.remote.configure("revoke")
             self.assertEqual(self.request("/api/pi/runs",**auth)[0],403)
 
+    def test_return_from_external_link(self):
+        code = self.server.remote.configure("pair")["code"]
+        _, cookie, _ = self.request("/pair", {"code":code})
+        saved = self.server.remote.path.read_bytes()
+        self.server.remote = remote.Access(self.folder,self.port)
+        # External navigation omits the cookie. Same-site fetch includes it.
+        status, new_cookie, page = self.request("/", **{"Sec-Fetch-Site":"cross-site"})
+        self.assertEqual((status,new_cookie),(200,""))
+        self.assertIn(b'<section hidden id="pairing">',page)
+        self.assertIn(b'fetch("/pair/status"',page)
+        auth = dict(Cookie=cookie.split(";")[0])
+        self.assertEqual(self.request("/pair/status",**auth),(200,"",b'{"paired": true}'))
+        self.assertEqual(self.request("/pair/status"),(200,"",b'{"paired": false}'))
+        self.assertEqual(self.request("/pair/status",Cookie="__Host-progrello=invalid")[2],b'{"paired": false}')
+        for headers in ({"Host":"other.example.ts.net"},{"Tailscale-User-Login":"other"}):
+            self.assertEqual(self.request("/pair/status",**auth,**headers)[0],403)
+        self.assertEqual(self.server.remote.path.read_bytes(),saved)
+        with patch.object(remote.time,"time",return_value=9999999999):
+            self.assertEqual(self.request("/pair/status",**auth)[2],b'{"paired": false}')
+        self.server.remote.configure("revoke")
+        self.assertEqual(self.request("/pair/status",**auth)[2],b'{"paired": false}')
+
     def test_attempt_limit_and_expiry(self):
         code = self.server.remote.configure("pair")["code"]
         for _ in range(5):

@@ -74,3 +74,32 @@ body.in-settings{display:block}
  .pref-content .pref-title{font-size:18px;padding-bottom:12px;margin-bottom:14px}
  .pref-content .prompt-editor textarea{font-size:16px}
 }
+
+/* Programme settings */
+#programme-panel{max-width:700px;font-size:14px;line-height:1.45}
+#programme-panel section{margin:18px 0 0;padding:16px 0 12px;border-top:1px solid var(--line)}
+#programme-panel .pm-line,#programme-panel .pm-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:36px;margin:0;flex-wrap:wrap;color:var(--text);font-size:14px}
+#programme-panel .pm-actions{justify-content:flex-end;margin:8px 0}
+#programme-panel .pm-line>span:not(.chip){flex:1;min-width:110px}
+#programme-panel .pm-line>b{font-size:16px;letter-spacing:-.02em}
+#programme-panel small,#programme-panel details{color:var(--mut);font-size:13px}
+#programme-panel details{margin:8px 0}
+#programme-panel summary{cursor:pointer;color:var(--teal)}
+#programme-panel input[role=switch]{appearance:none;width:38px;height:22px;border:0;border-radius:22px;background:var(--mut);padding:3px;margin:0;cursor:pointer}
+#programme-panel input[role=switch]:before{display:block;content:"";width:16px;height:16px;background:var(--bg2);border-radius:50%}
+#programme-panel input[role=switch]:checked{background:var(--teal)}
+#programme-panel input[role=switch]:checked:before{transform:translateX(16px)}
+#programme-panel input:focus-visible{outline:2px solid var(--teal);outline-offset:3px}
+#programme-panel select,#programme-panel input[type=number]{width:auto;max-width:100%;padding:6px 9px;font-size:13px;background:var(--bg2);margin:2px 0;border-radius:8px}
+#programme-panel input[type=number]{width:76px}
+#programme-panel #pm-level{max-width:min(100%,300px);font-weight:600}
+#programme-panel .pm-bar progress{display:block;height:6px;width:100%;accent-color:var(--teal)}
+#programme-panel .pm-bar progress.full{accent-color:var(--amber)}
+#programme-panel [role=status]{color:var(--teal);font-size:13px}
+#programme-panel .pg-voice button>span{display:none}
+@media(max-width:600px){#programme-panel .pm-line{min-height:42px}#programme-panel #pm-level{width:100%;max-width:100%}#programme-panel .pm-bar small{display:block}}
+
+#programme-panel .pm-line .chip{flex:none;width:auto}
+#programme-panel small{letter-spacing:0;text-transform:none;font-weight:400}
+#programme-panel .pm-actions[hidden]{display:none}
+#programme-panel .pm-line:has(input[role=switch]){cursor:pointer}

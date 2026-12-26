@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 import json
 import re
 import pi_planning as pi
+import review_flow
 import pi_checkin as checkins
 import sprints
 import autonomy
@@ -405,9 +406,9 @@ def accept(state,team,event,answer,runs,*,store=None):
     today=datetime.now(LONDON).date().isoformat()
     if event['kind']=='peer_review':
         if 'reply' in r or not coordination.consult_valid(b,r,today):raise ValueError('Expired consultation')
-        message=pi.text(answer['reply'],4096)
+        message=review_flow.prose(answer['reply'])
         if r.get('review') and not r.get('denied') and not r.get('cancelled'):
-            import review_flow, programme_v3
+            import programme_v3
             story=sprints.find(b['stories'],r['story'])
             pins=programme_v3.pins(b)
             peer=r.get('recipient_ref')
@@ -448,7 +449,7 @@ def accept(state,team,event,answer,runs,*,store=None):
         if 'reply' in r:raise ValueError('Already answered')
         if answer.get('context_complete') is False:
             raise ChatContextError('PO could not read the full chat request')
-        reply=pi.text(answer['reply'],3000)
+        reply=review_flow.prose(answer['reply'])
         if r.get('dependency_from') or r.get('dependency_to'):
             status=answer.get('dependency_status')
             if status in ('Confirmed','At risk','None','Unknown'):r['dependency_status']=status

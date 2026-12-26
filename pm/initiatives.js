@@ -30,8 +30,8 @@ function initiativeEditor(item){
     async form=>{
       await piRequest("initiatives",{action:"save",team:item?.team||form.get("team"),id:item?.id,version:item?.version,
         title:form.get("title"),brief:form.get("brief")});
-      if(location.hash==="#/backlog")await loadInitiatives();
-      else location.hash="#/backlog";
+      if(location.hash==="#/backlog/list")await loadInitiatives();
+      else location.hash="#/backlog/list";
     });
 }
 
@@ -93,9 +93,9 @@ function initiativeCard(item,allocated){
     ${blocked.length?`<details><summary>Blockers · ${blocked.length}</summary>${blocked.map(s=>`<p><b>${esc(s.title)}</b> · ${member(s.owner)}<br>${display(s.review)}<br>Next · ${display(s.next_action||s.engineering)}</p>`).join("")}</details>`:""}
     ${epics.map(e=>`<details><summary>${esc(e.title)} · ${e.features.length} feature${e.features.length===1?"":"s"}</summary>
       <p>${esc(e.outcome)} · ${esc(e.success)}</p>
-      ${e.features.map(f=>`<details><summary data-kb-source="${esc(f.id)}" data-kb-kind="feature" data-kb-team="${esc(item.team)}">${esc(f.title)} · ${f.stories.length} stor${f.stories.length===1?"y":"ies"} ${kbMoveButton()}</summary>
+      ${e.features.map(f=>`<details><summary>${esc(f.title)} · ${f.stories.length} stor${f.stories.length===1?"y":"ies"}</summary>
         <p>${esc(f.benefit)} · ${esc(f.acceptance)}</p>
-        ${f.stories.map(s=>`<details><summary data-kb-source="${esc(s.id)}" data-kb-kind="story" data-kb-team="${esc(item.team)}">${esc(s.title)} ${kbMoveButton()} <small>${esc(s.priority)} · ${effort(s)?effort(s)+" h":"Unestimated"} ${allocated.includes(s.id)?"· Selected":s.ready?"· Ready":s.review?"· Blocked":refined?"· Unrefined":""}</small></summary>
+        ${f.stories.map(s=>`<details><summary>${esc(s.title)}  <small>${esc(s.priority)} · ${effort(s)?effort(s)+" h":"Unestimated"} ${allocated.includes(s.id)?"· Selected":s.ready?"· Ready":s.review?"· Blocked":refined?"· Unrefined":""}</small></summary>
           <p>${display(s.story)}</p><p>${display(s.acceptance)}</p>
           ${s.po_decisions?.length?`<details><summary>PO backlog decisions · ${s.po_decisions.length}</summary>${s.po_decisions.map(r=>`<p>${esc(r.number)} · ${display(r.wording)}</p>`).join("")}</details>`:""}
           <p>Dependencies · ${display(s.dependencies)}<br>Enablers · ${display(s.enablers)}</p>
@@ -191,9 +191,9 @@ async function sprintDates(team,briefs){
 async function chooseReady(team,briefs=[]){
   const {member}=teamLabels(team);
   let data;
-  try{data=await piRequest("initiatives")}catch(e){$("#spError").textContent=e.message;return}
+  try{data=await piRequest("initiatives",{planning_team:team.id})}catch(e){$("#spError").textContent=e.message;return}
   const groups=data.items.filter(i=>i.team===team.id&&i.busy!=="revise"&&["Ready for sprint","Needs refinement"].includes(i.stage)).map(i=>({
-    title:i.title,stories:i.epics.flatMap(e=>e.features.flatMap(f=>f.stories.filter(s=>s.ready&&!data.allocated.includes(s.id))))
+    title:i.title,stories:i.epics.flatMap(e=>e.features.flatMap(f=>f.stories.filter(s=>s.ready&&!data.allocated.includes(s.id)&&!data.ranks?.[s.id]?.waiting.length))).sort((a,b)=>(data.ranks?.[a.id]?.rank??Infinity)-(data.ranks?.[b.id]?.rank??Infinity))
   })).filter(g=>g.stories.length);
   if(!groups.length){
     const d=initiativeDialog(team.name,`<p>No refined stories available.</p><a href="#/backlog">Open Backlog →</a>`);
@@ -204,7 +204,7 @@ async function chooseReady(team,briefs=[]){
   try{dates=await sprintDates(team,briefs)}catch(e){$("#spError").textContent=e.message;return}
   const dialog=initiativeDialog("Plan · "+team.name,`${dates}${groups.map(g=>`<h3>${esc(g.title)}</h3>${g.stories.map(s=>`
     <label class="in-choice"><input type="checkbox" name="story" value="${esc(s.id)}" data-hours="${s.estimate}">
-      <span>${esc(s.title)}<small>${member(s.owner)} · ${esc(s.priority)}</small></span>${s.estimate} h</label>`).join("")}`).join("")}
+      <span>${esc(s.title)}<small>${data.ranks?.[s.id]?"WSJF "+data.ranks[s.id].score+" · ":""}${member(s.owner)} · ${esc(s.priority)}</small></span>${s.estimate} h</label>`).join("")}`).join("")}
     <div class="td-actions"><output>0 selected</output><button disabled class="pi-button">Kick off sprint planning</button></div>`,
     async form=>{
       const result=await piRequest("sprints",{team:team.id,action:period().dataset.kind==="Past"?"retrospective":"plan_ready",stories:form.getAll("story"),sprint:form.get("sprint")});

@@ -3,6 +3,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import json
+import review_flow
 import os
 from pathlib import Path
 import re
@@ -12,6 +13,7 @@ import subprocess
 import tempfile
 
 import authority
+import programme_memory as learning
 import decision_sync
 import triage
 import followup
@@ -68,7 +70,7 @@ def claude(context):
             raise RuntimeError('Sign in with a Claude subscription first.')
         response = run(['-p','--no-session-persistence','--tools','','--strict-mcp-config',
                         '--permission-mode','dontAsk','--disable-slash-commands','--setting-sources','',
-                        '--output-format','json','--system-prompt',PORTFOLIO_PROMPT if context.get('mode')=='portfolio' else PROMPT], encode(context))
+                        '--output-format','json','--system-prompt',PORTFOLIO_PROMPT if context.get('mode')=='portfolio' else PROMPT], json.dumps(context,ensure_ascii=False,separators=(',',':')))
         if response.get('is_error'):
             raise RuntimeError('Claude declined the request or reached a limit.')
         usage = response.get('usage') or {}
@@ -87,12 +89,12 @@ def validate(raw, context):
         if (mid not in expected or mid in result or row['kind'] not in KINDS or type(row['clarify']) is not bool
                 or not isinstance(refs,list) or mid not in refs or not set(refs)<=known or len(refs)>12):
             raise ValueError('Invalid evidence')
-        if any(not isinstance(row[k],str) or not row[k].strip() or len(row[k])>320 for k in ('summary','next')):
+        if any(not isinstance(row[k],str) or not row[k].strip() for k in ('summary','next')):
             raise ValueError('Missing summary')
         kind=row['kind']
         if kind=='prior_decision' and not any(k.startswith('receipt/') for k in refs):
             kind='uncertain'
-        result[mid]=dict(kind=kind,summary=clean(row['summary'],320),next=clean(row['next'],320),
+        result[mid]=dict(kind=kind,summary=clean(review_flow.prose(row['summary']),len(row['summary'])),next=clean(review_flow.prose(row['next']),len(row['next'])),
                          clarify=row['clarify'],evidence=refs,title=clean(row.get('title',''),80),
                          recipient=clean(row.get('recipient',''),80),
                          recipients=[clean(n,80) for n in row.get('recipients',[])[:8] if isinstance(n,str)] if isinstance(row.get('recipients'),list) else [],
@@ -137,6 +139,7 @@ class Manager:
         self.pool=pool
         self.provider=provider
         self.pending=None
+        self.memory_problem=None
         self.problem=None
         self.dispatcher=None
         self.path=data/'.programme-manager'/'memory.sqlite'
@@ -150,6 +153,7 @@ class Manager:
             CREATE TABLE IF NOT EXISTS queue(team TEXT,board TEXT,key TEXT,PRIMARY KEY(team,board,key));
             CREATE TABLE IF NOT EXISTS advice(team TEXT,board TEXT,key TEXT,revision TEXT,at TEXT,body TEXT,PRIMARY KEY(team,board,key));
             """)
+            learning.install(db)
             if 'board_limit' not in {r['name'] for r in db.execute('PRAGMA table_info(config)')}:
                 import board_events
                 db.execute(f'ALTER TABLE config ADD COLUMN board_limit INTEGER NOT NULL DEFAULT {board_events.LIMIT}')
@@ -164,7 +168,14 @@ class Manager:
     def api(self, body=None):
         with closing(self.connect()) as db, db:
             if body:
-                if body.get('action')=='configure':
+                if body.get('action') in ('recall','lesson'):
+                    return learning.view(db,body)
+                if body.get('action')=='learning':
+                    values=[body.get(k) for k in ('enabled','adjust','share')]
+                    if not all(type(v) is bool for v in values):raise ValueError('Check the learning controls.')
+                    db.execute('UPDATE learning_config SET enabled=?,adjust=?,share=?',values)
+                    db.execute('DELETE FROM projection')
+                elif body.get('action')=='configure':
                     if (type(body.get('enabled')) is not bool or type(body.get('clarify')) is not bool or
                         type(body.get('limit')) is not int or not 1<=body['limit']<=100):
                         raise ValueError('Choose a daily limit from 1 to 100.')
@@ -177,6 +188,8 @@ class Manager:
                     db.execute("UPDATE runs SET state='retry' WHERE state IN ('failed','interrupted')")
                 else:
                     raise ValueError('Unknown manager setting.')
+            if body and (body.get('action')=='learning' or (body.get('action')=='configure' and not body['enabled'])):
+                learning.sync(db,self.data)
             cfg=dict(db.execute('SELECT * FROM config').fetchone())
             runs=[dict(r) for r in db.execute('SELECT team,board,at,state,tokens,error FROM runs ORDER BY rowid DESC LIMIT 10')]
             activity=[dict(team=r['team'],board=r['board'],at=r['at'],**json.loads(r['body'])) for r in
@@ -187,7 +200,7 @@ class Manager:
             day=str(datetime.now(programme_v3.LONDON).date())
             boards=[dict(team=b['team'],name=b.get('name') or b['id'],used=programme_v3.board_usage(state,b,day))
                     for b in state['boards'] if authority.active(b) and programme_v3.track(state,b).get('enabled')]
-            return dict(**cfg,board_usage=boards,calls=usage[0],tokens=usage[1],runs=runs,activity=activity,error=self.problem,
+            return dict(**cfg,learning=learning.config(db),memory_problem=self.memory_problem,board_usage=boards,calls=usage[0],tokens=usage[1],runs=runs,activity=activity,error=self.problem,
                         memories=db.execute('SELECT count(*) FROM memory').fetchone()[0])
 
     def present(self,b):
@@ -378,7 +391,17 @@ class Manager:
         db.execute('UPDATE runs SET state=?,tokens=?,error=? WHERE id=?',('failed' if error else 'complete',tokens,error,job))
         if q:pi.save_json(self.data,sprints.FILE,state)
 
+    def refresh_memory(self):
+        # The derived index has no access to the dispatcher. Index errors never disable triage.
+        try:
+            with closing(self.connect()) as db,db:
+                learning.sync(db,self.data)
+            self.memory_problem=None
+        except (sqlite3.Error,OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
+            self.memory_problem='Memory refresh paused ('+type(exc).__name__+').'
+
     def tick(self):
+        self.refresh_memory()
         try:
             self.process()
             self.problem=None
@@ -504,6 +527,8 @@ class Manager:
                 bounded={}
                 for k in sorted(memory,key=lambda k:not k.startswith('reply/') and not any(k==p+m for m in todo for p in ('receipt/','decision/'))):
                     if sum(map(len,bounded.values()))+len(memory[k])<24000:bounded[k]=memory[k]
+                if not self.memory_problem:
+                    bounded=learning.rank(db,store,state,b,' '.join(current[mid] for mid in todo),bounded)
                 import coordination
                 context=dict(roster=coordination.roster_context(state,b)[0],governance=dict(team=b['team'],board=b['id'],rules=authority.effective(*policies),
                     confirmed=any(policies),founder_only=['push','merge','deployment','spending'],advisory_only=True),

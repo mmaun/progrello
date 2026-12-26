@@ -169,6 +169,7 @@ def scoped_pass(s,r,proof,records):
 
 def validate(s,r,records):
     try:
+        review_flow.budget(r)
         if review_flow.blockers(review_flow.findings(r)):return False
     except ValueError:
         return False
@@ -212,7 +213,7 @@ def validate(s,r,records):
         if not exception_verified(s,r,records):
             return False
     items=r.get('followups')
-    return (isinstance(items,list) and len(items)<=20 and all(isinstance(a,str) and 4<=len(a.strip())<=250 for a in items)
+    return (isinstance(items,list) and len(items)<=20 and all(isinstance(a,str) and 4<=len(a.strip()) for a in items)
             and (bool(items) or not LIMIT.search(r['scope'])))
 
 

@@ -53,3 +53,28 @@
 .kb-question{width:100%;box-sizing:border-box}
 .kb-document{font:14px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text);min-width:0}
 .kb-feedback{color:var(--amber)}
+
+.kb-blocked{width:min(460px,94vw);max-height:90dvh}
+.kb-blocked .td-body{display:block}
+.kb-blocked h3{font-size:15px;margin:0 0 6px}
+.kb-blocked p{font-size:14px;line-height:1.55;margin:0}
+.kb-blocked .kb-founder{background:var(--tint);border-radius:12px;padding:15px;margin-top:18px}
+.kb-blocked .kb-tools{margin:0}
+.kb-blocked .kb-note{padding:0;margin:0}
+.kb-blocked .kb-note p,.kb-blocked .kb-tool{margin-top:8px}
+.kb-blocked .kb-note+.kb-note{border-top:1px solid var(--line);padding-top:12px;margin-top:16px}
+.kb-blocked footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:10px}
+.kb-blocked footer button{background:none;border:0;font:inherit;font-size:13px;color:var(--teal);padding:0;min-height:44px;cursor:pointer}
+.kb-blocked footer button:hover{text-decoration:underline}
+.kb-tools .kb-options-list{min-inline-size:0;margin:0;padding:0;border:none}
+.kb-options-list legend{padding:0;font-weight:650;line-height:1.4;max-width:100%}
+.kb-tools .kb-options-list label{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--line);background:var(--bg);border-radius:12px;margin:9px 0;padding:12px;cursor:pointer;font-size:14px;line-height:1.4}
+.kb-tools .kb-options-list label:has(:checked){background:var(--tint);border-color:var(--teal);box-shadow:inset 0 0 0 1px var(--teal)}
+.kb-tools .kb-options-list input[type=radio]{width:19px;height:19px;flex:0 0 auto;accent-color:var(--teal);margin:1px 0 0}
+.kb-options-list strong,.kb-options-list small,.kb-selection small{display:block}
+.kb-options-list strong{margin:2px 0}
+.kb-options-list label small{color:var(--teal);font-weight:600}
+.kb-options-list .kb-tool{display:block;width:100%;margin-top:10px}
+.kb-options-list [data-kb-tool=select]{background:var(--teal);color:var(--bg)}
+.kb-options-list [data-kb-tool=select]:disabled{opacity:.55;cursor:default}
+.kb-selection{padding:10px 0}

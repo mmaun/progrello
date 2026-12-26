@@ -4,6 +4,7 @@ import json
 import secrets
 
 import pi_planning as pi
+import review_flow
 
 
 def check(ok, message='This decision changed. Reopen it from Your decisions.'):
@@ -86,7 +87,7 @@ def payload(state, team, event):
 
 
 def receive(thread, answer):
-    text = pi.text(answer['answer'], 1500)
+    text = review_flow.prose(answer['answer'])
     thread['messages'].append(dict(by='PO', text=text, at=pi.now()))
     thread.pop('pending')
     thread.pop('status', None)

@@ -1,5 +1,6 @@
 """Common review contract for scoped Sprint and Kanban submissions."""
 import re
+import json
 
 import authority
 import pi_planning as pi
@@ -15,15 +16,32 @@ FINAL = (
     'Report remaining blockers to the PO for resolution, never schedule another automatic revision. ')
 
 
+# Bound the entire response rather than individual sentences or finding counts.
+MAX_BYTES = 2 * 1024 * 1024
+
+
+def budget(value):
+    if len(json.dumps(value,ensure_ascii=False).encode('utf-8')) > MAX_BYTES:
+        raise ValueError('Review exceeds the processing budget. Split the evidence into sections.')
+
+
+def prose(value):
+    if not isinstance(value,str) or not value.strip():
+        raise ValueError('Missing response text.')
+    budget(value)
+    return value.strip()
+
+
 def findings(reply):
     rows=reply.get('findings',[])
-    if not isinstance(rows,list) or len(rows)>64:
+    budget(rows)
+    if not isinstance(rows,list):
         raise ValueError('Invalid review findings.')
     result=[]
     for row in rows:
         if not isinstance(row,dict) or row.get('priority') not in ('P0','P1','P2','P3'):
             raise ValueError('Review priority missing or invalid.')
-        result.append(dict(priority=row['priority'],title=pi.text(row.get('title'),250)))
+        result.append(dict(priority=row['priority'],title=prose(row.get('title'))))
     return result
 
 

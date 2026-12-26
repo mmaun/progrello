@@ -8,6 +8,7 @@ import re
 from contextlib import closing
 
 import authority
+import review_flow
 import autonomy
 import coordination
 import followup
@@ -357,8 +358,9 @@ def packet(b,j):
 
 def accept(j,answer):
     import programme_manager as pm
-    reply=pi.text(answer.get("reply"),2500)
-    j.update(reply=pm.clean(reply,1200),answered=pi.now())
+    review_flow.budget(answer)
+    reply=review_flow.prose(answer.get("reply"))
+    j.update(reply=pm.clean(reply,len(reply)),answered=pi.now())
     if j["phase"]==resolution.PHASE and isinstance(answer.get("result"),dict):
         result=answer["result"]
         if len(str(result))<=850 and set(result)=={"story","request","revision","passed","all_met","limitations","reference"}:
@@ -367,7 +369,7 @@ def accept(j,answer):
         board_events.collect(j,answer)
     if j["phase"]==board_reconcile.PHASE:
         reviews=answer.get("reviews")
-        j["reviews"]=[r for r in reviews if isinstance(r,dict) and len(str(r))<=5500] if isinstance(reviews,list) and len(reviews)<=4 else []
+        j["reviews"]=[r for r in reviews if isinstance(r,dict)] if isinstance(reviews,list) and len(reviews)<=4 else []
     if j["phase"] in delivery_flow.TASKS:
         for k in ("evidence","correction"):
             if isinstance(answer.get(k),str) and answer[k].strip():j[k]=pm.clean(answer[k],700)

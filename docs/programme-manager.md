@@ -1,4 +1,18 @@
-# AI Programme Manager V3.1
+# AI Programme Manager
+
+### Memory and learning (V4.0 and V4.1)
+
+Open **Settings → Memory & learning**. Choose a team to search by topic or ticket keyword, inspect outcomes, mute a lesson or check the permission history. The programme manager must be running and enabled. Switching off memory clears its derived index. Original work records and existing decision history remain intact.
+
+The local planner indexes saved sprint, Kanban and refinement records on a scheduler cycle. It stores categories, outcomes and team-specific fingerprints of ticket terms in SQLite. Raw conversations are excluded from this index. Search uses FTS5 when available and falls back to SQL. Corrected records replace earlier snapshots. A disagreement between a story and its latest resolution appears as a conflict. Historical events remain labelled separately.
+
+Automatic recall requires existing read-only check-in and routing permissions. Sprint delegation stays within the sprint. Team-wide refinement advice requires team delegation. A pause, revocation or expiry takes precedence. Recall can change the order of evidence already in a sprint request. Planning can favour a successful technique or avoid an ineffective one. Both use existing requests. Learning creates no new AI calls, changes no delegation records and cannot authorise execution, spending, pushes, merges or deployments.
+
+Lessons summarise observed outcomes. For example, a story closing after repeated PO checks does not establish that the checks caused closure. Confidence equals successes plus one divided by the number of known outcomes plus two, using the latest 32 known results. Two consecutive failures or fewer than half succeeding retires a technique. At least two results and 65% confidence qualify it as useful. Lessons expire after 90 days without fresh outcomes. A muted tip stays muted until restored. Mandatory corrections still apply.
+
+With sharing enabled, a predefined planning tip may be suggested to another eligible team if two other delegated teams found it useful and the receiving team has no local results for it. No ticket text, decisions, permissions or identifiers transfer. This is local feedback, with no model training or automatic source edits.
+
+### Founder briefing
 
 Open **Overview → Founder briefing** for the current sprint outlook, changes since yesterday morning, outstanding decisions and risks. Expand a team to see recovery steps, handover status and historical delivery measures. The existing local manager records the morning snapshot on its first run after 08:00 London time. It needs to be running. There is no external notification.
 

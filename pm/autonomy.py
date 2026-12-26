@@ -338,7 +338,7 @@ def accept(b,event,answer,today):
         a['refresh']=True
         return
     rows={s['id']:s for s in scope(b)}
-    summary=pi.text(answer['summary'],16000)
+    summary=review_flow.prose(answer['summary'])
     full_summary=summary
     if len(summary)>1800:summary=summary[:1799]+'…'
     if event['kind']=='auto_plan':
@@ -425,11 +425,11 @@ def accept(b,event,answer,today):
                     verdict='blocked'
                 elif verdict=='accepted':
                     if r['outcome']!='review':raise ValueError('Submission required')
-                    r['accepted']=pi.text(answer.get('acceptance_evidence'),1800)
+                    r['accepted']=review_flow.prose(answer.get('acceptance_evidence'))
                     verdict='review'
                     c['replan']=True
                 else:
-                    r['gap']=pi.text(answer.get('gap'),1000)
+                    r['gap']=review_flow.prose(answer.get('gap'))
                     if r.get('revision'):
                         verdict='blocked'
                         summary='PO to resolve after final verification · '+r['gap']

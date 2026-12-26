@@ -2,6 +2,7 @@
 import hashlib
 import re
 import pi_planning as pi
+import review_flow
 import sprints
 import estimate_worker as worker
 
@@ -114,7 +115,7 @@ def payload(b,event):
 def accept(b,event,answer):
     r=locate(b,event)
     if answer.get('acknowledged') is not True or r.get('answered'):raise ValueError('Missing or repeated receipt')
-    summary=pi.text(answer['summary'],1200)
+    summary=review_flow.prose(answer['summary'])
     r.update(summary=summary,answered=pi.now(),partial_receipt=answer.get('partial_receipt') is True)
     if event['kind']=='po_route':
         r['stage']='Context missing' if r['partial_receipt'] else 'Acknowledged'

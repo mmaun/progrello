@@ -1,6 +1,6 @@
 # Continuous delivery with Kanban
 
-Open **Backlog** and right-click a story or feature, or tap **Kanban →**. Choose the team and check which stories can move. An existing sprint or Kanban reservation prevents double booking. The backlog keeps a link to the card.
+Open **Backlog** and select one eligible story, then choose **Send to Kanban**. Review the destination and pickup settings before confirming. An existing sprint or Kanban reservation prevents double booking. The backlog keeps a link to the card.
 
 **Automatic pickup** uses connected agent allowances. The PO checks the story and prerequisites, assigns an available owner and reviews the evidence. Each developer holds one active Kanban assignment through review. A board can inherit team limits. Without a standing policy, the founder can authorise each local assignment or enable local work on that board. Pausing stops new dispatches. It cannot recall a message already sent.
 
@@ -64,3 +64,29 @@ Requiring founder review identifies who decides. It does not accept a risk, star
 For a reviewed Markdown document with a table of risks such as R1 and R2, choose **Prepare risk decisions**. This needs a verified review of the current draft with no outstanding critical or high-priority findings. The PO can return technical questions to the team and split a prior risk ownership question into separate decisions. Progrello checks that each risk identifier appears exactly once in the response.
 
 **Accept this risk** records only the stated risk and limits for the reviewed document. **Require mitigation** keeps it unresolved. Each choice is independent. Neither action grants operational permissions or accepts the complete document. A later revision requires fresh review.
+
+### Final approval of a local draft
+
+When a decision arrives during a PO correction request, Kanban saves the proposed edit for reassessment. The owner receives work only after the PO reconciles the latest decisions and the existing permissions allow it.
+
+A draft can move to **In review** for your final approval once independent QA has checked the current version, all required decisions have been acknowledged, and the PO confirms that the document meets the story criteria subject to your approval. P0 and P1 findings block this step. P2 and P3 findings must have tracked follow-ups.
+
+Open the card and check the recorded limits before choosing **Approve local draft only**. This confirms the reviewed document and its decision record. It preserves unresolved risks and grants no implementation, spending, push, merge or deployment permissions. Dependent cards return to the PO for reassessment.
+
+### Approve local development
+
+For a reviewed design with outstanding implementation criteria, the PO can propose a
+separate implementation plan. Existing eligible designs can request it with **Ask PO
+for a local plan**. A new unsuccessful document scope check that identifies implementation
+work queues the proposal automatically. The PO can group duplicate open P2/P3 follow-ups
+within this ticket. Original records and all P0/P1 gates remain in place.
+
+**Approve local development** confirms one specific plan for the original owner using
+isolated files, synthetic data and offline tests. The plan includes routine test
+corrections. The approval is tied to the team, story, assignment, reviewer, decisions,
+dependencies and current permission policy. It grants no live access, spending, git
+writes or release authority. A change of scope requires fresh review.
+
+The existing reviewer receives the submitted evidence before PO acceptance.
+Real-system requirements remain open if only fake services were tested.
+A slow local job is tracked using its original receipt without dispatching a second build.

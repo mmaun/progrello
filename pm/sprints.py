@@ -158,9 +158,12 @@ def brief_reply(state, team, owner, body, context):
         require(not any(s['id'] in initiatives.allocated(state,brief['id']) for s in brief['backlog_scope']),
                 'A selected story is reserved by another sprint.')
     reserved = {s['id'] for b in state.get('kanban', {}).values() for s in b['items']}
+    reserved.update(s['id'] for b in state.get('briefs',[]) if b is not brief and
+                    not b.get('board') and b.get('planning',{}).get('state')!='ended'
+                    for s in b.get('backlog_scope',[]))
     if body['action'] in ('sprint_plan', 'sprint_draft'):
         rows = body['work' if body['action'] == 'sprint_plan' else 'stories']
-        require(not any(r.get('existing_id') in reserved for r in rows), 'Story already on a Kanban board.')
+        require(not any(r.get('existing_id') in reserved for r in rows), 'Story already assigned to another sprint or Kanban.')
     initiatives.bind(brief,body)
     previous=conversation(state,brief)
     context=scoped(context,brief)
@@ -196,6 +199,7 @@ def brief_reply(state, team, owner, body, context):
         require(not any(b['team']==key and b['start']<=window['end'] and b['end']>=window['id'] for b in state['boards']),
                 'A board already exists for that sprint. Choose an open sprint or report the conflict.')
         existing = {s['id'] for s in context['stories']}
+        existing.update(s['id'] for s in brief.get('backlog_scope',[]))
         existing.update(s['id'] for e in state['epics'] if e['team']==key
                         for f in e['features'] for s in f['stories'])
         existing.update(s['id'] for b in state['boards'] if b['team']==key for s in b['stories'])
@@ -727,6 +731,11 @@ def manager(handler, data, runs, body):
         if action=='plan_ready':
             import initiatives
             scope = initiatives.select(state,key,body['stories'])
+            import refinement
+            scores=refinement.scores_for(data,portfolio,team,state)
+            require(not any(scores.get(x['id'],{}).get('ordering',{}).get('waiting') for x in scope),
+                    'Resolve open dependencies before assigning stories.')
+            refinement.sort_scope(scope,scores)
             brief = 'Plan selected backlog work · '+', '.join(s['title'] for s in scope)[:2850]
         else:
             brief = pi.text(body['brief'],3000)

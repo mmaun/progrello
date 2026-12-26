@@ -3,12 +3,13 @@ from copy import deepcopy
 import re
 
 import pi_planning as pi
+import review_flow
 import sprints as sp
 from sprints import require, uid
 
 DRAFT = """As Product Owner, review the brief, team backlog, known architecture, strategy and team roles. Avoid duplicate work. Propose a prioritised product backlog, not a sprint. Highlight overlaps, assumptions and missing information in summary. Use one feature per distinct integration if requested. Return JSON:
 {summary,epics:[{title,outcome,success,theme,features:[{title,benefit,acceptance,stories:[{title,story,acceptance,owner,priority,hours,dependencies,enablers}]}]}]}.
-Use concise strings. theme is a supplied theme ID or null. owner must be an exact member key from roster. Its value describes the role. priority is High, Medium or Low. hours is a provisional positive whole number per story or null if unknown. dependencies and enablers are strings. Use 'As a <role>, I want <action> so that <benefit>' and observable 'Given ... When ... Then ...' acceptance. Keep titles under 150 characters and other strings under 600. Max 60 stories. No implementation."""
+Use concise strings. theme is a supplied theme ID or null. owner must be an exact member key from roster. Its value describes the role. priority is High, Medium or Low. hours is a provisional positive whole number per story or null if unknown. dependencies and enablers are strings. Use exact prerequisite story titles separated by semicolons. Include wsjf_inputs for each feature and story with numeric business_value, time_criticality, risk_reduction and job_size from 1,2,3,5,8,13,20 and reasoning. Ground these in the supplied strategy and evidence. Use 'As a <role>, I want <action> so that <benefit>' and observable 'Given ... When ... Then ...' acceptance. Keep titles under 150 characters and other strings under 600. Max 60 stories. No implementation."""
 ESTIMATE = """Review your assigned stories for feasibility, prerequisites, dependencies and acceptance. Return JSON {estimates:[{id,hours,ready,dependencies_confirmed,note}]} once per supplied story ID. Positive whole hours or null. Use booleans and a short reason. If uncertain, mark false. Planning only."""
 REVIEW = """As PO, review the engineering evidence, dependencies and enablers for each approved story. Return JSON {summary,checks:[{id,ready,note}]} for every story. Use booleans and short reasons. Require clear acceptance, feasible size and coordinated dependencies. No scope changes or sprint commitments."""
 
@@ -30,7 +31,7 @@ def validate(reply, roster, themes):
     def strings(obj, fields):
         return {k: pi.text(obj[k], 180 if k == 'title' else 900) for k in fields.split()}
 
-    result = dict(summary=pi.text(reply['summary']), epics=[])
+    result = dict(summary=review_flow.prose(reply['summary']), epics=[])
     for e in group(reply, 'epics', 12):
         theme = e.get('theme')
         require(theme is None or theme in themes, 'The strategy theme is unknown.')
@@ -38,9 +39,15 @@ def validate(reply, roster, themes):
         result['epics'].append(epic)
         for f in group(e, 'features', 30):
             feature = dict(id=uid(), **strings(f, 'title benefit acceptance'), stories=[])
+            if f.get('wsjf_inputs'):
+                import refinement
+                feature['wsjf_inputs']=refinement.validate(4,f['wsjf_inputs'],roster)
             epic['features'].append(feature)
             for s in group(f, 'stories', 60):
                 story = dict(id=uid(), **strings(s, 'title story acceptance owner priority dependencies enablers'))
+                if s.get('wsjf_inputs'):
+                    import refinement
+                    story['wsjf_inputs']=refinement.validate(4,s['wsjf_inputs'],roster)
                 # Designed teams use stable member keys and human-readable roles.
                 # A role is a valid alias only if the mapping is unambiguous.
                 owner = story['owner']
@@ -131,7 +138,7 @@ def resolve(item, context, ask):
         question = pi.text(q['question'],1600)
         response = ask(owner,CONSULT,question=question,proposals=proposals,story_titles=labels,
                        prior_answers=deepcopy(peer_answers),evidence=evidence)
-        peer_answers[owner] = dict(question=question,answer=pi.text(response['answer'],2400))
+        peer_answers[owner] = dict(question=question,answer=review_flow.prose(response['answer']))
     pending = targets
     completed = []
     previous = []
@@ -148,7 +155,7 @@ def resolve(item, context, ask):
             for story in assigned:
                 r = estimates[story['id']]
                 hours = sp.hours(r['hours']) if r.get('hours') is not None else None
-                result.append(dict(story,proposal=proposals[story['id']],engineering=pi.text(r['note']),
+                result.append(dict(story,proposal=proposals[story['id']],engineering=review_flow.prose(r['note']),
                     estimate=hours,confirmed=bool(hours and r.get('ready') is True and r.get('dependencies_confirmed') is True)))
             return result
 
@@ -178,7 +185,7 @@ def resolve(item, context, ask):
                     proposal = pi.text(r['retry'])
                     if proposal != proposals[key]:
                         retry[key] = proposal
-                updates[key] = dict(story,ready=ready,review=pi.text(r['note']),next_action=step,
+                updates[key] = dict(story,ready=ready,review=review_flow.prose(r['note']),next_action=step,
                                     decision=decision,resolution_round=turn)
         except (ValueError,KeyError,TypeError,OSError,AttributeError):
             error = 'PO review incomplete. Unconfirmed stories remain blocked.'
@@ -225,7 +232,7 @@ def commission(config, item, context, action):
     if action == 'discuss':
         reply = ask(None,'Answer the latest founder question about this backlog. Return JSON {answer} under 900 characters. No changes.',
                     backlog=item['epics'],conversation=item['messages'])
-        return dict(messages=item['messages']+[dict(by='PO',text=pi.text(reply['answer']))])
+        return dict(messages=item['messages']+[dict(by='PO',text=review_flow.prose(reply['answer']))])
     if action != 'refine':
         result = ask(None,DRAFT,context=context,previous=item.get('epics',[]),conversation=item['messages'])
         return dict(validate(result,context['roster'],context['themes']),stage='Review',refinement=None)
@@ -241,23 +248,26 @@ def commission(config, item, context, action):
         for story in assigned:
             r = estimates[story['id']]
             hours = sp.hours(r['hours']) if r.get('hours') is not None else None
-            story.update(estimate=hours,engineering=pi.text(r['note']),decision=None,next_action=None,proposal=None,
+            story.update(estimate=hours,engineering=review_flow.prose(r['note']),decision=None,next_action=None,proposal=None,
                          confirmed=bool(hours and r.get('ready') is True and r.get('dependencies_confirmed') is True))
     reply = ask(None,REVIEW,epics=scope)
     reviewed = checks(reply,'checks',stories)
     for story in stories:
         r = reviewed[story['id']]
-        story.update(ready=story['confirmed'] and r.get('ready') is True,review=pi.text(r['note']))
-    return dict(epics=epics,refinement=dict(features=titles,summary=pi.text(reply['summary'])),
+        story.update(ready=story['confirmed'] and r.get('ready') is True,review=review_flow.prose(r['note']))
+    return dict(epics=epics,refinement=dict(features=titles,summary=review_flow.prose(reply['summary'])),
                 stage='Ready for sprint' if all(s.get('ready') for _,_,s in rows(dict(epics=epics))) else 'Needs refinement')
 
 
 def allocated(state, exclude=None):
     used = {s['id'] for b in state['boards'] for s in b['stories'] if s.get('status')!='Deferred'}
+    used.update(s['existing_id'] for b in state['boards'] for s in b['stories']
+                if s.get('status')!='Deferred' and s.get('existing_id'))
     used.update(s['id'] for b in state.get('kanban', {}).values() for s in b['items'])
     for b in state.get('briefs',[]):
         if b['id']!=exclude and not b.get('board') and b.get('planning',{}).get('state')!='ended':
             used.update(s['id'] for s in b.get('backlog_scope',[]))
+            used.update(s['existing_id'] for s in (b.get('draft') or {}).get('stories',[]) if s.get('existing_id'))
     return used
 
 
@@ -434,4 +444,11 @@ def api(server,data,portfolio,body):
                                       story=s['id'],parent=s['title'],parents=links[row['id']]))
     tickets = {c['id']: dict(team=b['team'], status=c['status'])
                for b in state.get('kanban', {}).values() for c in b['items']}
-    return dict(items=items,allocated=sorted(allocated(state)),followups=followups,kanban=tickets)
+    ranks={}
+    if body.get('planning_team'):
+        import refinement
+        team=pi.model_team(portfolio,body['planning_team'])
+        scores=refinement.scores_for(data,portfolio,team,state)
+        ranks={key:dict(rank=x['rank'],score=x['ordering']['score'],waiting=x['ordering']['waiting'])
+               for key,x in scores.items() if x['kind']=='Story'}
+    return dict(items=items,allocated=sorted(allocated(state)),followups=followups,kanban=tickets,ranks=ranks)

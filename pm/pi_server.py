@@ -21,6 +21,7 @@ import remote_access
 import team_design
 import initiatives
 import kanban
+import refinement
 import team_manage
 import pi_planning as pi
 import pi_checkin as checkins
@@ -40,6 +41,10 @@ class PlannerServer(HTTPServer):
     def service_actions(self):
         team_design.finish(self, DATA)
         initiatives.finish(self, DATA)
+        try:
+            refinement.tick(self, DATA)
+        except (OSError,ValueError,KeyError,TypeError) as error:
+            print("Backlog refinement paused",type(error).__name__,file=sys.stderr)
         if monotonic() < getattr(self, "_retry_after", 0):
             return
         if self.dispatcher and (self.dispatcher.has_reply() or
@@ -195,6 +200,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.deliver(200,bundle.getvalue(),"application/zip",
                                 [("Content-Disposition","attachment; filename=progrello-host.zip")])
 
+        if url.path == "/api/pi/refinement":
+            body = self.request_data() if write else dict(action="alerts")
+            return self.reply(200, refinement.api(self.server, DATA, self.portfolio() if write else {}, body))
+
         if url.path == "/api/pi/kanban":
             body = self.request_data() if write else {"team": parse_qs(url.query).get("team", [""])[0]}
             return self.reply(200, kanban.api(self.server, DATA, self.portfolio(), body))
@@ -238,8 +247,9 @@ class Handler(BaseHTTPRequestHandler):
             manager=getattr(self.server,'programme',None)
             if not manager:raise ValueError('Local manager unavailable. Check write access to the data directory.')
             if write and not self.server.scheduler_enabled:raise ValueError('Automatic processing is disabled on this server.')
-            result=manager.api(self.request_data() if write else None)
-            if write:self.server.next_tick=0
+            body=self.request_data() if write else None
+            result=manager.api(body)
+            if write and body.get('action') not in ('recall','lesson','learning'):self.server.next_tick=0
             return self.reply(200,dict(result,running=self.server.scheduler_enabled))
 
         if url.path == "/api/pi/authority":
@@ -425,7 +435,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle_request(self, write):
         try:
             self.dispatch(write)
-            if write and urlsplit(self.path).path not in ("/api/pi/team-design", "/api/pi/remote", "/pair"):
+            if write and urlsplit(self.path).path not in ("/api/pi/team-design", "/api/pi/remote", "/api/pi/refinement", "/pair"):
                 self.server.next_tick = 0
         except (ValueError, TypeError, KeyError, AttributeError) as error:
             self.reply(400, {"error": str(error) if isinstance(error, ValueError) else "The request fields are incomplete."})

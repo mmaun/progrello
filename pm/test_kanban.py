@@ -29,10 +29,10 @@ class Continuous(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.data = Path(tmp.name)
-        self.team = dict(id='studio', name='Studio', named=[dict(name='PO',role='Product Owner'),
+        self.team = dict(id='studio', name='Studio', active_epics=['e'], named=[dict(name='PO',role='Product Owner'),
                                                           dict(name='Taylor',role='Developer')])
         self.portfolio = dict(teams=[self.team,dict(self.team,id='second')], stories=[
-            dict(id=n,title='Story '+n,feature='main',acceptance=['One','Two']) for n in ('one','two')])
+            dict(id=n,title='Story '+n,ready=True,epic='e',feature='main',acceptance=['One','Two']) for n in ('one','two')])
         self.cfg = dict(po_terminal=dict(socket='test'),engineering=dict(members={'Taylor':dict(socket='test')}))
         self.server = SimpleNamespace(scheduler_enabled=True, dispatcher=SimpleNamespace(
             pool=Immediate(),service=dict(agents={'studio':self.cfg})))
@@ -85,9 +85,20 @@ class Continuous(unittest.TestCase):
         return self.call(action,id=key,version=self.call()['version'],**fields)
 
     def move(self,automatic=True,release=False):
-        preview=self.call('preview',kind='feature',source='main')
-        return self.call('move',kind='feature',source='main',version=preview['version'],
-                         digest=preview['digest'],automatic=automatic,track_release=release)
+        moved=None
+        for source in ('one','two'):
+            preview=self.call('preview',kind='story',source=source)
+            if preview['stories']:
+                moved=self.call('move',kind='story',source=source,version=preview['version'],
+                                digest=preview['digest'],automatic=automatic,track_release=release)
+        if not moved:raise ValueError('No available stories')
+        return moved
+
+    def test_only_one_story_can_be_sent(self):
+        for kind in ('feature','epic','enabler'):
+            with self.assertRaises(ValueError):self.call('preview',kind=kind,source='main')
+            with self.assertRaises(ValueError):self.call('move',kind=kind,source='main',version=0,digest='')
+        self.assertFalse(self.call()['items'])
 
     def tick(self,n=1):
         for _ in range(n):
@@ -97,12 +108,12 @@ class Continuous(unittest.TestCase):
     def test_complete_then_next(self):
         self.move()
         self.assertEqual(self.tick(3)[0]['status'],kb.QA)
-        self.assertEqual(self.sent,[('PO','one'),('Taylor','one'),('River','one')])
+        self.assertEqual(self.sent,[('Taylor','one'),('River','one')])
         self.assertEqual(self.tick()[0]['status'],kb.REVIEW)
         self.assertEqual(self.tick()[0]['status'],kb.DONE)
-        self.assertEqual(self.sent[-1],('PO','two'))
+        self.assertEqual(self.sent,[('Taylor','one'),('River','one'),('PO','one')])
         self.assertEqual([c['status'] for c in self.tick(5)],[kb.DONE,kb.DONE])
-        self.assertEqual(len(self.sent),8)
+        self.assertEqual(self.sent,[('Taylor','one'),('River','one'),('PO','one'),('Taylor','two'),('River','two'),('PO','two')])
         self.assertEqual(self.call(team='second')['items'],[])
         self.assertEqual(sprints.load(self.data)['boards'],[])
 
@@ -113,11 +124,11 @@ class Continuous(unittest.TestCase):
         self.assertFalse(self.sent)
         self.policy('ask')
         self.assertTrue(self.tick(3)[0]['permission'])
-        self.assertEqual(self.sent,[('PO','one')])
+        self.assertFalse(self.sent)
         self.change('permit',confirm=True)
         self.policy('deny')
         self.tick()
-        self.assertEqual(len(self.sent),1)
+        self.assertFalse(self.sent)
 
     def test_changed_session_and_refused_acceptance(self):
         self.move()
@@ -134,9 +145,11 @@ class Continuous(unittest.TestCase):
 
     def test_no_external_instruction(self):
         self.instruction='Push the new change'
-        self.move()
-        self.assertTrue(all(c['status']==kb.BLOCKED for c in self.tick(5)))
-        self.assertFalse(any(member!='PO' for member,_ in self.sent))
+        b=self.move()
+        with self.assertRaises(ValueError):
+            kb.receive(b,b['items'][0],dict(phase='Check',candidates=['Taylor']),
+                       dict(id='one',ready=True,owner='Taylor',instruction=self.instruction),{})
+        self.assertFalse(self.sent)
 
     def test_interrupted_no_replay(self):
         self.move()
@@ -173,7 +186,12 @@ class Continuous(unittest.TestCase):
 
     def test_story_criteria_and_reordering(self):
         self.portfolio['stories'][0]['acceptance']=[]
+        self.assertFalse(self.call('preview',kind='story',source='one')['stories'])
+        self.portfolio['stories'][0]['acceptance']=['Original']
         self.move(False)
+        state=sprints.load(self.data)
+        state['kanban']['studio']['items'][0]['acceptance']=''
+        pi.save_json(self.data,sprints.FILE,state)
         with self.assertRaises(ValueError):self.change('pick',owner='Taylor')
         self.change('criteria',note='Pass both checks')
         self.assertEqual(self.change('first','two')['items'][0]['id'],'two')
@@ -207,8 +225,10 @@ class Continuous(unittest.TestCase):
 
     def test_negative_guardrails_and_mixed_commands(self):
         self.instruction='Prepare a local draft. No code changes, external actions, spending, pushes, merges or deployments.'
+        self.assertEqual(kb.local_instruction(self.instruction),self.instruction)
         self.move()
-        self.assertEqual(self.tick(2)[0]['assignment']['instruction'],self.instruction)
+        self.assertNotIn('Push',self.tick(2)[0]['assignment']['instruction'])
+        self.assertEqual(self.sent,[('Taylor','one')])
         for unsafe in ['No pushes unless ready', 'No spending. Deploy later.', 'No merges or pushes, then push.',
                        'No pushes. Merge into main', 'Do not spend. Push to branch', 'No pushes.']:
             with self.assertRaises(ValueError):
@@ -223,7 +243,7 @@ class Continuous(unittest.TestCase):
         a['status']=kb.DONE
         self.assertEqual(list(kb.recover(b)),['two'])
         self.assertEqual(list(kb.recover(b)),[])
-        self.assertEqual(kb.next_job(b,self.cfg,self.team,'ask','')[1],'Check')
+        self.assertEqual(kb.next_job(b,self.cfg,self.team,'ask','')[1],'Assign')
         self.assertNotIn('assignment',c)
 
     def test_no_auto_retry_for_unknown_or_user_hold(self):
@@ -271,7 +291,7 @@ class Continuous(unittest.TestCase):
         self.change('reassess')
         self.tick(3)
         self.assertEqual(self.sent.count(('Taylor','one')),1)
-        self.assertEqual(self.sent.count(('PO','one')),3)
+        self.assertEqual(self.sent.count(('PO','one')),2)
 
     def test_completed_dependency_reopens_only_review(self):
         a,b=self.move()['items']
@@ -284,7 +304,7 @@ class Continuous(unittest.TestCase):
 
     def test_pre_dispatch_busy_retries_no_duplicate(self):
         self.move()
-        with patch.object(kb,'identity',side_effect=ValueError('Terminal busy')):
+        with patch.object(kb,'nomination',side_effect=ValueError('Terminal busy')):
             self.tick(2)
         self.assertFalse(self.call()['paused'])
         self.assertFalse(self.sent)
@@ -467,7 +487,7 @@ class Continuous(unittest.TestCase):
             c=self.tick(7)[0]
             self.assertEqual(log,['PO','PO','Taylor','Casey','PO'])
             self.assertTrue(c.get('final_review'))
-            self.assertEqual(c['status'],kb.BLOCKED)
+            self.assertEqual(c['status'],kb.REVIEW)
             self.change('final_accept',confirm=True)
             self.assertEqual(self.tick()[0]['status'],kb.DONE)
 
@@ -534,6 +554,50 @@ class Continuous(unittest.TestCase):
         c['waiting']={'other':'Other work'}
         pi.save_json(self.data,sprints.FILE,dict(sprints.load(self.data),kanban={'studio':b}))
         return b,c,kb.policy(self.data,b)[1]
+
+    def test_concurrent_correction_is_preserved_without_stale_decisions(self):
+        b,c,rev=self.draft_fixture()
+        c.update(decision_queue=['a'])
+        kb.support_reply(b,c,dict(phase='Correction',policy=rev),dict(answer='Update',
+            action='revise',instruction='Correct the draft',decisions=[dict(question='Repeat?',recommendation='No')]),c['pins'])
+        self.assertEqual(c['coord'],'Correction')
+        self.assertEqual(len(c['choices']),1)
+        self.assertEqual(c['proposed_correction']['instruction'],'Correct the draft')
+        self.assertFalse(c['proposed_correction']['dispatched'])
+
+    def test_final_scope_confirmation(self):
+        b,c,rev=self.draft_fixture()
+        c.update(waiting={},choices=[],peer_reviewed=True,verified_revision=kb.authority.digest(c['report']),
+                 review_blockers=[],review_findings=[dict(priority='P2',title='Minor edit')],status=kb.BLOCKED)
+        self.assertFalse(kb.draft_ready(c))
+        c['backlog_followups']={'edit':dict(title='Minor edit')}
+        self.assertTrue(kb.draft_ready(c))
+        job=dict(phase='Correction',policy=rev,scope_check=kb.approval_key(b,c,rev))
+        reply=dict(answer='Local only',document_is_deliverable=True,only_founder_approval_missing=True,unmet=['missing'])
+        kb.support_reply(b,c,job,reply,c['pins'])
+        self.assertFalse(c.get('final_review'))
+        reply['unmet']=[]
+        kb.support_reply(b,c,job,reply,c['pins'])
+        self.assertEqual(c['status'],kb.REVIEW)
+        self.assertFalse(kb.next_job(b,self.cfg,self.team,'ask',rev))
+        def accept(confirm=True):
+            kb.change(self.data,self.team,self.cfg,b,c,dict(action='final_accept',confirm=confirm))
+        with self.assertRaises(ValueError):accept(False)
+        c['review_blockers']=['P1']
+        with self.assertRaises(ValueError):accept()
+        c['review_blockers']=[]
+        c['report']['draft']='Changed'
+        with self.assertRaises(ValueError):accept()
+        c['report']['draft']='Draft 0'
+        accept()
+        self.assertEqual(c['status'],kb.DONE)
+        self.assertFalse(c['acceptance_record']['release'])
+
+    def test_ambiguous_risk_table_cannot_skip_review(self):
+        b,c,rev=self.draft_fixture()
+        c['report']['draft']='| R1 | first |\n| R1 | repeated |'
+        c.update(waiting={},choices=[],verified_revision=kb.authority.digest(c['report']))
+        self.assertFalse(kb.draft_ready(c))
 
     def test_complete_review_requires_all_receipts(self):
         import json
@@ -668,7 +732,7 @@ class Continuous(unittest.TestCase):
         self.assertTrue(c['accepted_at'])
         self.assertEqual(c['status'],kb.REVIEW)
         self.assertEqual(self.sent.count(('River','one')),1)
-        self.assertEqual(self.sent.count(('PO','one')),2)
+        self.assertEqual(self.sent.count(('PO','one')),1)
         previous=self.sent[:]
         for op in ['record_prod','finish','block']:
             with self.assertRaises(ValueError):self.change(op,note='Skip',confirm=True)
@@ -683,7 +747,7 @@ class Continuous(unittest.TestCase):
         self.cfg['engineering']['members'].pop('River')
         self.move(release=True)
         self.assertEqual(self.tick(6)[0]['status'],kb.QA)
-        self.assertEqual(self.sent,[('PO','one'),('Taylor','one')])
+        self.assertEqual(self.sent,[('Taylor','one')])
         with self.assertRaises(ValueError):self.change('qa_pass',note=' ',confirm=True)
         self.change('qa_pass',note='External reviewer verified build 2',confirm=True)
         self.assertTrue(self.tick(2)[0]['accepted_at'])
@@ -923,3 +987,459 @@ class Continuous(unittest.TestCase):
             self.assertNotIn(('one','ref'),kb.shared_choices(b))
         alias.update(recommendation='The founder.',question='Who owns the delay risk recorded as T5 and R4?')
         self.assertNotIn(('one','ref'),kb.shared_choices(b))
+
+    def test_long_review_and_late_blocker(self):
+        rows=[dict(priority='P2',title=str(i)+'🧪'*285) for i in range(100)]
+        rows.append(dict(priority='P0',title='Missing evidence'*100))
+        parsed=kb.review_flow.findings(dict(findings=rows))
+        self.assertEqual(parsed,rows)
+        self.assertEqual(kb.review_flow.blockers(parsed),['P0 '+rows[-1]['title']])
+        with self.assertRaises(ValueError):
+            kb.review_flow.findings(dict(findings=[dict(priority='P7',title='Bad')]))
+
+    def test_section_criteria_and_full_answers(self):
+        b,c,rev=self.draft_fixture()
+        c['report'].update(draft='z'*50000,draft_name='plan.md')
+        for i in range(len(kb.review_sections(c['report']['draft']))):
+            job=dict(phase='Peer',policy=rev)
+            kb.section_job(c,job)
+            r=dict(reviewed=True,receipt=job['section']['receipt'],criteria_met=i>0,findings=[])
+            final=kb.section_reply(b,c,job,r,'x'*35000+' ending')
+        self.assertFalse(final['criteria_met'])
+        self.assertEqual(final['answer'].count(' ending'),len(c['document_review']['parts']))
+
+    def test_recovered_section_is_idempotent(self):
+        b,c,rev=self.draft_fixture()
+        c['report'].update(draft='z'*30000,draft_name='plan.md')
+        c.update(status=kb.BLOCKED,peer_reviewed=False,waiting={},note='Enter text up to 250 characters. · Review incomplete.')
+        c.pop('coord',None)
+        job=dict(phase='Peer',policy=rev)
+        kb.section_job(c,job)
+        reply=dict(id=c['id'],answer='Read',reviewed=True,receipt=job['section']['receipt'],
+            findings=[dict(priority='P2',title='a'*285)],criteria_met=False)
+        with patch.object(kb,'identity',side_effect=[c['pins']['po'],c['review_pin']]), patch.object(
+                kb,'saved_section',return_value=('f'*24,reply)) as lookup:
+            self.assertFalse(kb.restore_section(b,c,'stale',self.cfg))
+            self.assertTrue(kb.restore_section(b,c,rev,self.cfg))
+            self.assertFalse(kb.restore_section(b,c,rev,self.cfg))
+            lookup.assert_called_once()
+        self.assertEqual(c['status'],kb.QA)
+        self.assertEqual(len(c['document_review']['parts']),1)
+        self.assertFalse(c.get('accepted_at'))
+
+    def test_saved_qa_rejects_scope_changes(self):
+        b,c,rev=self.draft_fixture()
+        job=dict(phase='Peer',policy=rev,mid='a'*24)
+        path=kb.review_file(self.data,job['mid'])
+        path.parent.mkdir(exist_ok=True)
+        pi.save_json(path.parent,path.name,dict(scope=kb.review_scope(b,c,job),pins=c['pins'],
+            reviewer=c['review_pin'],reply=dict(answer='Saved')))
+        with patch.object(kb,'identity',side_effect=[c['pins']['po'],c['review_pin']]):
+            self.assertEqual(kb.resume_saved(self.data,b,c,job,self.cfg)[0]['answer'],'Saved')
+        c['report']['draft']+='changed'
+        with self.assertRaises(ValueError):kb.resume_saved(self.data,b,c,job,self.cfg)
+
+    def test_scenario_ids_do_not_generate_risk_approvals(self):
+        text='| ID | Given / When | Then |\n|---|---|---|\n| R1 | token revoked | disconnected. Risk owner is listed elsewhere |'
+        self.assertEqual(list(kb.residual_rows(text)),[])
+        risk='| R1 | caller binding | founder |'
+        self.assertEqual(list(kb.residual_rows(text+'\n\n| ID | Risk | Owner |\n|---|---|---|\n'+risk)),[('R1',risk)])
+        self.assertTrue(list(kb.residual_rows(risk)))
+
+    def test_retry_is_local_to_reviewer_and_not_a_decision_hold(self):
+        b,c,rev=self.draft_fixture()
+        c.update(coord='Peer',status=kb.QA,review_retry_at=kb.time.time()+200)
+        self.assertIsNone(kb.next_job(b,self.cfg,self.team,'ask',rev))
+        c['decision_queue']=['a']
+        self.assertEqual(kb.next_job(b,self.cfg,self.team,'ask',rev)[1],'Decision')
+
+    def test_extreme_unicode_review_roundtrip(self):
+        text='🧪\\\n長'*50000
+        pages=kb.review_sections(text)
+        self.assertEqual(''.join(pages),text)
+        with self.assertRaises(ValueError):
+            kb.review_sections('🧪',3)
+
+    def test_current_unmet_criteria_survive_positive_po_reply(self):
+        b,c,rev=self.draft_fixture()
+        c.update(waiting={},choices=[],peer_reviewed=True,verified_revision=kb.authority.digest(c['report']),
+                 status=kb.BLOCKED)
+        kb.capture_review(b,c,dict(findings=[],criteria_met=False),'Casey')
+        job=dict(phase='Correction',policy=rev,scope_check=kb.approval_key(b,c,rev))
+        reply=dict(answer='Ready',document_is_deliverable=True,only_founder_approval_missing=True,unmet=[])
+        kb.support_reply(b,c,job,reply,c['pins'])
+        self.assertFalse(c.get('final_review'))
+        self.assertEqual(c['status'],kb.BLOCKED)
+
+    def build_fixture(self):
+        b,c,rev=self.draft_fixture()
+        c.update(status=kb.BLOCKED,waiting={},choices=[],review_blockers=[],review_findings=[],
+            original_instruction='Write the design only.',reviewer='River',review_pin=self.ids['River'],
+            verified_revision=authority.digest(c['report']),peer_reviewed=True)
+        c['unmet_review']=dict(revision=c['verified_revision'],evidence='Code not written')
+        for key in ('coord','job','qa_loop','final_review','retry_owner'):
+            c.pop(key,None)
+        job=dict(phase='Development',design=kb.development_scope(b,c,rev),policy=rev)
+        kb.build_plan(b,c,job,dict(answer='Needs local code',ready=True,instruction='Implement and test a local fixture.'))
+        pi.save_json(self.data,sprints.FILE,dict(sprints.load(self.data),kanban={'studio':b}))
+        return b,c,rev,self.call()['items'][0]['local_plan']['approval']
+
+    def test_design_approval_scoped_once_then_qa(self):
+        b,c,rev,key=self.build_fixture()
+        self.sent.clear()
+        with self.assertRaises(ValueError):self.change('develop',approval=key,confirm=False)
+        with self.assertRaises(ValueError):self.change('develop',approval='stale',confirm=True)
+        ready=self.change('develop',approval=key,confirm=True)['items'][0]
+        self.assertEqual(ready['status'],kb.READY)
+        self.assertNotIn('design_archive',ready)
+        with self.assertRaises(ValueError):self.change('develop',approval=key,confirm=True)
+        self.tick(2)
+        self.assertEqual(self.sent[:2],[('Taylor','one'),('River','one')])
+        card=sprints.load(self.data)['kanban']['studio']['items'][0]
+        self.assertEqual(card['status'],kb.QA)
+        self.assertIn('used',card['development'])
+        self.assertFalse(kb.build_permitted(b,card,rev))
+        self.assertEqual(card['design_archive'][0]['report']['draft'],'Draft 0')
+        self.assertFalse(card.get('accepted_at'))
+
+    def test_design_approval_respects_holds_and_revisions(self):
+        b,c,rev,key=self.build_fixture()
+        for prop,value in [('manual_hold',True),('waiting',{'z':'Other work'}),('review_blockers',['P1']),
+                           ('review_pin','another'),('acceptance','changed'),('recheck',['unknown'])]:
+            with self.assertRaises(ValueError):
+                kb.start_build(self.data,self.team,self.cfg,b,dict(c,**{prop:value}),
+                    dict(action='develop',approval=key,confirm=True))
+        self.policy('deny')
+        with self.assertRaises(ValueError):self.change('develop',approval=key,confirm=True)
+
+    def test_merge_only_open_minor_review_findings(self):
+        items={k:dict(status='Open',priority=p) for k,p in zip('abcd',['P3','P2','P1','P2'])}
+        kb.consolidate(dict(backlog_followups=items),[['a','b'],['c','d'],['other','d']])
+        self.assertEqual(items['b']['merged_into'],'a')
+        self.assertEqual(items['a']['priority'],'P2')
+        self.assertNotIn('merged_into',items['c'])
+        self.assertNotIn('merged_into',items['d'])
+
+    def test_slow_development_reuses_original_task(self):
+        b,c,rev,key=self.build_fixture()
+        kb.start_build(self.data,self.team,self.cfg,b,c,dict(action='develop',approval=key,confirm=True))
+        mid='a'*24
+        kb.wait_for_build(b,c,mid)
+        self.assertFalse(kb.build_permitted(b,c,rev))
+        self.assertEqual(c['status'],kb.WORK)
+        result=dict(story=c['id'],outcome='review',work_files=['implementation.py'],
+                    summary='Implementation',tests='Offline',evidence='Local')
+        with patch.object(kb,'late_revision',return_value=result) as collect:
+            self.assertTrue(kb.collect_revision(b,c,self.data))
+            self.assertFalse(kb.collect_revision(b,c,self.data))
+            collect.assert_called_once_with(b,c,mid)
+        self.assertEqual(c['status'],kb.QA)
+        self.assertEqual(kb.next_job(b,self.cfg,self.team,'ask',rev)[2],['River'])
+
+
+    def test_old_sprint_transfer_cannot_bypass_ready_lane(self):
+        query=dict(source='one',kind='story')
+        old=self.call('preview',**query)
+        for status in ('To do','In review','In progress','Blocked','Done','Deployed to DEV','Deployed to PRD'):
+            state=dict(boards=[dict(id='s',team='studio',stories=[dict(id='alias',existing_id='one',status=status)])])
+            pi.save_json(self.data,sprints.FILE,state)
+            self.assertFalse(self.call('preview',**query)['stories'])
+            for extra in ({},{'sprint':'s','confirm_transfer':True}):
+                with self.assertRaises(ValueError):
+                    self.call('move',**query,**extra,version=old['version'],digest=old['digest'])
+            self.assertEqual(sprints.load(self.data),state)
+        self.portfolio['stories'][0]['ready']=False
+        pi.save_json(self.data,sprints.FILE,dict(boards=[]))
+        with self.assertRaises(ValueError):
+            self.call('move',**query,version=old['version'],digest=old['digest'])
+
+    def source_fixture(self):
+        import json
+        b,c,rev,key=self.build_fixture()
+        kb.start_build(self.data,self.team,self.cfg,b,c,dict(action='develop',confirm=True,approval=key))
+        self.data=self.data.resolve()
+        home=patch.object(Path,'home',return_value=self.data)
+        home.start()
+        self.addCleanup(home.stop)
+        work=self.data/'.progrello-teams'/'session'/'receipts'/('live-'+'2'*64)/'work'
+        work.mkdir(parents=True)
+        (work/'test.py').write_text('test exactly\n'*2100)
+        (work/'module.py').write_text('implementation\n')
+        (work/'report.md').write_text('offline evidence')
+        receipt=dict(round_id='local',kind='local_work',board=b['id'],team=b['team'],
+                     member=c['owner'],bound_id=c['pins']['owner'],payload=dict(assignment=c['assignment'],
+                     stories=[dict(id=c['id'])],local_only=True,approved=True,release=False))
+        (work.parent/'assignment.json').write_text(json.dumps(receipt))
+        c['development']['used']='local'
+        c.pop('permit',None)
+        c.update(status=kb.QA,automatic=True,report=dict(workspace=str(work),summary='Offline',tests='Reported',
+                 evidence='Local',files=['module.py','test.py','report.md']))
+        job=dict(phase='Quality',policy=rev,qa='River',mid='q')
+        return b,c,job,work
+
+    def test_scoped_source_receipts_no_early_pass(self):
+        b,c,j,work=self.source_fixture()
+        pins=dict(reviewer=c['review_pin'])
+        packet=dict(stories=[dict(id=c['id'])])
+        kb.work_packet(b,c,j,packet)
+        self.assertTrue(packet['read_only'])
+        self.assertTrue(packet['approval_record']['used'])
+        self.assertIn('implementation',packet['documents']['review.txt'])
+        self.assertIn('test exactly',packet['documents']['review.txt'])
+        reply=dict(id=c['id'],answer='Checked',reviewed=True,passed=True,criteria_met=True,findings=[])
+        with self.assertRaises(ValueError):kb.apply_verified_review(b,c,j,reply,pins)
+        reply.update(receipt=packet['section']['receipt'],findings=[dict(priority='P1',title='Missing disconnect')])
+        kb.apply_verified_review(b,c,j,reply,pins)
+        self.assertEqual(c['status'],kb.QA)
+        with self.assertRaises(ValueError):kb.apply_verified_review(b,c,j,reply,pins)
+        (work/'module.py').write_text('changed')
+        with self.assertRaises(ValueError):kb.review_work(b,c,j)
+        (work/'module.py').write_text('implementation\n')
+        while c['status']==kb.QA:
+            section,text=kb.review_work(b,c,j)
+            kb.apply_verified_review(b,c,j,dict(reply,receipt=section['receipt'],findings=[]),pins)
+        self.assertTrue(c['work_review']['complete'])
+        self.assertFalse(c['qa_passed'])
+        self.assertEqual(c['review_blockers'],['P1 Missing disconnect'])
+
+    def test_stale_correction_recovers_qa_without_permit(self):
+        b,c,j,work=self.source_fixture()
+        rev=j['policy']
+        c.update(revising=True,status=kb.READY,revisions=[dict(report=c['report'],assignment=c['assignment'])],
+                 assignment=dict(c['assignment'],instruction='Edit notes only.'))
+        self.assertFalse(kb.recover_missed_qa(b,c,'changed'))
+        self.assertFalse(kb.recover_missed_qa(b,dict(c,manual_hold=True),rev))
+        self.assertFalse(kb.recover_missed_qa(b,dict(c,development=dict(c['development'],used='wrong')),rev))
+        self.assertTrue(kb.recover_missed_qa(b,c,rev))
+        self.assertFalse(kb.recover_missed_qa(b,c,rev))
+        self.assertEqual(c['status'],kb.QA)
+        self.assertFalse(kb.build_permitted(b,c,rev))
+        self.assertNotIn('permit',c)
+
+    def test_new_correction_requires_fresh_approval(self):
+        b,c,j,work=self.source_fixture()
+        rev=j['policy']
+        c.update(revising=True,status=kb.READY,work_review=dict(complete=True,parts=[]),
+                 assignment=dict(c['assignment'],instruction='Edit notes only.'))
+        self.assertFalse(kb.build_permitted(b,c,rev))
+        with self.assertRaises(ValueError):kb.change(self.data,self.team,self.cfg,b,c,dict(action='permit'))
+        kb.change(self.data,self.team,self.cfg,b,c,dict(action='permit',confirm=True))
+        self.assertTrue(kb.build_permitted(b,c,rev))
+        self.assertEqual(c['development_history'][0]['used'],'local')
+        c['assignment']['instruction']='Different work'
+        self.assertFalse(kb.build_permitted(b,c,rev))
+
+    def test_isolated_correction_requires_fresh_scope_and_independent_qa(self):
+        b,c,j,work=self.source_fixture()
+        rev=j['policy']
+        digest=authority.digest(c['report'])
+        c.update(status=kb.BLOCKED,verified_revision=digest,criteria_revision=digest,
+                 review_criteria_met=False,review_blockers=['P1 Missing test connection'],
+                 qa_passed=False,work_review=dict(complete=True))
+        self.assertTrue(kb.correction_candidate(b,c))
+        for hold in [dict(manual_hold=True),dict(choices=[dict(state='open')]),dict(waiting={'a':'hold'}),
+                     dict(work_review=dict(complete=False)),dict(reviewer=c['owner']),dict(criteria_revision='changed')]:
+            self.assertFalse(kb.correction_candidate(b,dict(c,**hold)))
+        job=dict(phase='Development',design=kb.plan_scope(b,c,rev),policy=rev)
+        rejected=dict(answer='Unsafe',ready=True,instruction='Delete a folder.')
+        kb.build_plan(b,c,job,rejected)
+        self.assertEqual(c.pop('coord'),'Development')
+        kb.build_plan(b,c,job,rejected)
+        self.assertNotIn('coord',c)
+        self.assertNotIn('build_plan',c)
+        kb.build_plan(b,c,job,dict(answer='Test a disposable local connection',ready=True,
+                      instruction='Implement the missing checks with a temporary local socket pair.'))
+        plan=kb.public(b,self.team,self.cfg,self.data)['items'][0]['local_plan']
+        self.assertTrue(plan['isolated_test'])
+        self.assertFalse(kb.build_permitted(b,c,rev))
+        body=dict(action='develop',confirm=True,approval=plan['approval'])
+        with self.assertRaises(ValueError):
+            kb.start_build(self.data,self.team,self.cfg,b,c,dict(body,approval='stale'))
+        kb.start_build(self.data,self.team,self.cfg,b,c,body)
+        self.assertEqual(c['development_history'][-1]['used'],'local')
+        self.assertEqual(kb.build_limits(c),kb.ISOLATED_LIMITS)
+        self.assertTrue(kb.build_permitted(b,c,rev))
+        self.assertNotIn('work_review',c)
+        self.assertFalse(c['qa_passed'])
+        self.assertEqual(c['design_archive'][-1]['report']['workspace'],str(work))
+        with self.assertRaises(ValueError):kb.start_build(self.data,self.team,self.cfg,b,c,body)
+        c['development']['used']='second'
+        self.assertFalse(kb.build_permitted(b,c,rev))
+
+    def test_continue_stopped_subset_once(self):
+        b,c,rev,key=self.build_fixture()
+        kb.start_build(self.data,self.team,self.cfg,b,c,dict(action='develop',confirm=True,approval=key))
+        c['assignment']['instruction']='Implement a fixture. Check a separate component.'
+        c['development']['assignment']=authority.digest(c['assignment'])
+        kb.receive(b,c,dict(phase='Work',mid='old'),dict(story=c['id'],outcome='blocked',blocker='Missing fixture'),{})
+        body=dict(action='continue_subset',steps=[1],revision=authority.digest([b['id'],c,rev]),confirm=True)
+        for fields in [dict(steps=[0,1]),dict(steps=[-1]),dict(steps=[True]),dict(confirm=False),dict(revision='old')]:
+            with self.assertRaises(ValueError):kb.continue_subset(self.data,self.team,self.cfg,b,c,dict(body,**fields))
+        self.assertFalse(kb.selectable_steps(b,dict(c,manual_hold=True),rev))
+        kb.continue_subset(self.data,self.team,self.cfg,b,c,body)
+        self.assertEqual(c['assignment']['instruction'],'Check a separate component.')
+        self.assertEqual(c['development_history'][-1]['used'],'old')
+        self.assertTrue(kb.build_permitted(b,c,rev))
+        with self.assertRaises(ValueError):kb.continue_subset(self.data,self.team,self.cfg,b,c,body)
+        c['held_work']['reason']='Changed'
+        self.assertFalse(kb.build_permitted(b,c,rev))
+
+    def test_partial_qa_never_accepts_whole_story(self):
+        b,c,j,work=self.source_fixture()
+        report=c.pop('report')
+        kb.receive(b,c,dict(phase='Work',mid='local'),dict(story=c['id'],outcome='blocked',
+            blocker='Separate test environment missing',work_files=report['files'],**report),{})
+        self.assertEqual(c['status'],kb.QA)
+        while c['status']==kb.QA:
+            packet=dict(stories=[dict(id=c['id'])])
+            kb.work_packet(b,c,j,packet)
+            self.assertIn('partial_review',packet)
+            reply=dict(id=c['id'],answer='Completed subset checked',reviewed=True,passed=True,
+                       criteria_met=True,findings=[],receipt=packet['section']['receipt'])
+            kb.apply_verified_review(b,c,j,reply,dict(reviewer=c['review_pin']))
+        self.assertTrue(c['held_work']['qa']['passed'])
+        self.assertFalse(c['qa_passed'])
+        self.assertEqual(c['status'],kb.BLOCKED)
+        self.assertEqual(c['coord'],'Summary')
+        with self.assertRaises(ValueError):kb.accepted(b,c,'Incomplete','PO')
+
+    def test_local_implementation_before_environment_verification(self):
+        b,c,j,work=self.source_fixture()
+        rev=j['policy']
+        digest=authority.digest(c['report'])
+        c.update(status=kb.BLOCKED,verified_revision=digest,criteria_revision=digest,
+                 review_criteria_met=False,review_blockers=[],work_review=dict(complete=True),
+                 held_work=dict(reason='Verification needs separate host',qa=dict(reviewer=c['reviewer'],passed=True)))
+        for changes in [dict(manual_hold=True),dict(choices=[dict(state='open')]),dict(review_blockers=['P0']),
+                        dict(waiting={'other':'hold'}),dict(verified_revision='stale')]:
+            self.assertFalse(kb.offline_candidate(b,dict(c,**changes)))
+        self.assertTrue(kb.offline_candidate(b,c))
+        self.assertEqual(kb.next_job(b,self.cfg,self.team,'ask',rev)[1],'Development')
+        scope=c['offline_attempt']=kb.plan_scope(b,c,rev)
+        c.update(busy_attempts=1,review_retry_at=1)
+        self.assertEqual(kb.next_job(b,self.cfg,self.team,'ask',rev)[1],'Development')
+        c.pop('busy_attempts')
+        c.pop('review_retry_at')
+        self.assertIsNone(kb.next_job(b,self.cfg,self.team,'ask',rev))
+        payload={}
+        self.assertIn('fake services',kb.prepare_build(c,payload))
+        self.assertEqual(payload['deferred'],c['held_work'])
+        kb.build_plan(b,c,dict(design=scope,policy=rev),dict(answer='Local code',ready=True,
+            instruction='Implement the local adapter using synthetic fixtures.'))
+        plan=kb.public(b,self.team,self.cfg,self.data)['items'][0]['local_plan']
+        self.assertTrue(plan['offline_only'])
+        self.assertFalse(kb.build_permitted(b,c,rev))
+        body=dict(action='develop',confirm=True,approval=plan['approval'])
+        with self.assertRaises(ValueError):kb.start_build(self.data,self.team,self.cfg,b,c,dict(body,confirm=False))
+        kb.start_build(self.data,self.team,self.cfg,b,c,body)
+        self.assertTrue(kb.build_permitted(b,c,rev))
+        self.assertEqual(kb.build_limits(c),kb.OFFLINE_LIMITS)
+        self.assertNotIn('qa',c['held_work'])
+        self.assertEqual(kb.next_job(b,self.cfg,self.team,'ask',rev)[1],'Work')
+        c['development']['used']='new'
+        c.update(status=kb.QA,report=c['design_archive'][-1]['report'])
+        with patch.object(kb,'receive_work_review') as review:
+            c['held_work']['qa']=dict(passed=True,reviewer=c['reviewer'])
+            reply=dict(id=c['id'],answer='Local checks passed',reviewed=True,passed=False,criteria_met=False,findings=[])
+            review.return_value=reply
+            kb.receive(b,c,j,reply,dict(reviewer=c['review_pin']))
+        self.assertEqual(c['status'],kb.QA)
+        self.assertEqual(c['late_qa'],digest)
+        self.assertNotIn(c['owner'],kb.occupied(b))
+        self.assertIsNone(kb.next_job(b,self.cfg,self.team,'ask',rev))
+        with self.assertRaises(ValueError):kb.accepted(b,c,'Too soon','PO')
+        kb.change(self.data,self.team,self.cfg,b,c,dict(action='qa_pass',confirm=True,note='Independent environment evidence'))
+        self.assertEqual(c['status'],kb.REVIEW)
+        self.assertIn('verification_record',c)
+        self.assertNotIn('accepted_at',c)
+
+    def test_direct_assignment_respects_waiting_and_known_owner(self):
+        board=self.move()
+        b=sprints.load(self.data)['kanban']['studio']
+        first,second=b['items']
+        first['suggested']='Taylor'
+        second['manual_hold']=True
+        self.assertIsNone(kb.next_job(b,self.cfg,self.team,'conditional','',{'one':dict(ordering=dict(waiting=['dep']))}))
+        self.assertEqual(kb.next_job(b,self.cfg,self.team,'conditional','')[1:],('Assign',['Taylor']))
+        first['suggested']='Unavailable'
+        self.assertIsNone(kb.next_job(b,self.cfg,self.team,'conditional',''))
+
+    def test_direct_delivery_timeout_does_not_repeat(self):
+        self.move()
+        rpc=self.rpc
+        def slow(target,msg):
+            if msg.get('method')=='message/send':
+                raise ValueError('Awaiting terminal reply')
+            return rpc(target,msg)
+        with patch.object(kb.transport,'request',side_effect=slow):
+            self.tick(4)
+        card=sprints.load(self.data)['kanban']['studio']['items'][0]
+        self.assertEqual(card['status'],kb.WORK)
+        self.assertEqual(card['awaiting']['phase'],'Work')
+        self.tick(3)
+        self.assertFalse(self.sent)
+
+    def test_qa_reads_scoped_patch_as_text(self):
+        b,c,j,work=self.source_fixture()
+        (work/'changes.patch').write_text('--- before.py\n+++ after.py\n+good\n')
+        c['report']['files'].append('changes.patch')
+        self.assertIn('+good',kb.artifact(b,c,'changes.patch',verify_work=True))
+        with self.assertRaises(ValueError):kb.artifact(b,c,'../changes.patch',verify_work=True)
+
+    def test_option_is_scoped_queued_and_never_authorises_work(self):
+        b,c=self.revision_fixture()
+        c['choices']=[]
+        c['status']=kb.BLOCKED
+        c['next_step']='Select a test environment.'
+        proposal=dict(question='Where should the test run?',options=[
+            dict(title=t,detail='Description '+t) for t in ('Temporary','Disposable','File')],recommended=3)
+        for _ in range(2):
+            kb.record_options(b,c,dict(planning_choice=proposal))
+        self.assertEqual(len(c['choices']),1)
+        state=sprints.load(self.data)
+        state['kanban']['studio']=b
+        pi.save_json(self.data,sprints.FILE,state)
+        choice=self.call()['items'][0]['choices'][0]
+        args=dict(decision=choice['id'],choice_revision=choice['revision'],number=2,outcome='selected',confirm=True)
+        for field in [dict(choice_revision='old'),dict(number=True),dict(number=4),dict(confirm=False),dict(outcome='approved')]:
+            with self.assertRaises(ValueError):self.change('decide',**dict(args,**field))
+        other=self.call()['items'][1]
+        result=self.change('decide',**args)
+        self.assertEqual(result['items'][1],other)
+        row=result['items'][0]
+        d=row['choices'][0]
+        self.assertEqual(d['selected']['title'],'Disposable')
+        self.assertEqual(d['recommended'],3)
+        self.assertEqual(d['delivery'],'queued')
+        with self.assertRaises(ValueError):self.change('decide',**args)
+        c=sprints.load(self.data)['kanban']['studio']['items'][0]
+        job=dict(phase='Decision',decision=d['id'],related=[])
+        payload={}
+        kb.support_payload(self.data,self.cfg,self.team,b['id'],c,job,c['pins']['po'],payload)
+        self.assertEqual(payload['decisions'][0]['selected'],d['selected'])
+        self.assertNotIn('options',payload['decisions'][0])
+        self.assertTrue(payload['read_only'])
+        before=c.get('permit')
+        kb.support_reply(b,c,job,dict(answer='Recorded',next_step='Check availability'),dict(po=c['pins']['po']))
+        self.assertEqual(c.get('permit'),before)
+        self.assertEqual(c['status'],kb.BLOCKED)
+        self.assertFalse(c.get('coord'))
+        self.assertEqual(c['choices'][0]['delivery'],'replied')
+        self.assertEqual(c['next_step'],'Check availability')
+
+    def test_legacy_options_are_extracted_without_a_founder_message(self):
+        b,c=self.revision_fixture()
+        c.update(choices=[],next_step='A or B',status=kb.BLOCKED)
+        before=list(c.get('chat',[]))
+        kb.request_support(self.data,b,c,self.cfg,self.team,dict(action='options'))
+        self.assertEqual(c.get('chat',[]),before)
+        self.assertEqual(c['coord'],'Options')
+        job=dict(phase='Options',related=[])
+        payload={}
+        kb.support_payload(self.data,self.cfg,self.team,b['id'],c,job,c['pins']['po'],payload)
+        self.assertEqual(payload['next_step'],'A or B')
+        kb.support_reply(b,c,job,dict(answer='Choose',planning_choice=dict(question='Which?',options=[
+            dict(title='A',detail='First'),dict(title='B',detail='Second')])),dict(po=c['pins']['po']))
+        self.assertEqual(c['choices'][0]['state'],'open')
+        self.assertNotIn('selected',c['choices'][0])
+        self.assertFalse(c.get('coord'))
